@@ -49,7 +49,10 @@
       // grams of a per-100 g item = food type × size (fruit: per piece × count)
       foodType: d.foodType || undefined,
       // (11/17) grams the user gave replace food type × size
-      portionGrams: Number.isInteger(x.portionGrams) ? x.portionGrams : undefined
+      portionGrams: Number.isInteger(x.portionGrams) ? x.portionGrams : undefined,
+      // (12/11) a composite dish: the ratio the user gave (else the server splits evenly)
+      compositeRatio: d.composite && d.composite.ratioSource === 'user' ? d.composite.ratio : undefined,
+      compositeRatioSource: d.composite && d.composite.ratioSource === 'user' ? 'user' : undefined
     };
   }
 

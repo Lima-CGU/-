@@ -17,11 +17,10 @@ const records = require('../records');
 const tests = [];
 const t = (name, fn) => tests.push([name, fn]);
 
-t('the three scenario questions (11/14: old 3 + 4 merged), word for word', () => {
+t('two questions since 11/27 (question 3 deleted), word for word', () => {
   assert.deepStrictEqual(fd.SCENARIO_PROMPTS, [
-    '主菜下方是否還有其他食物？',
-    '除了目前辨識出的食材，還有其他需要補充的食材嗎？',
-    '除了目前記錄的內容，還有其他調味料或烹調方式需要補充或修改嗎？'
+    '哪一道菜的下面還有其他食物？請點選照片中的菜。',
+    '除了目前辨識出的食材，還有其他需要補充的食材嗎？'
   ]);
 });
 t('seasonings apply to food but not fruit / beverage', () => {
@@ -54,11 +53,12 @@ t('chat: the prompt forbids seasonings guessed from the dish name', () => {
   assert.ok(buildMessages(r)[0].content.includes('絕對不可以依菜名自己加入'));
 });
 t('chat: the scenario question reaches the AI context', () => {
-  const r = parseRequest({ group: 'C', dishes, history: [], message: '有加米酒', scenario: 3 });
+  const r = parseRequest({ group: 'C', dishes, history: [], message: '還有薑絲', scenario: 2 });
   const ctx = buildMessages(r).find(m => m.role === 'system' && m.content.includes('使用者目前選取')).content;
-  assert.ok(ctx.includes('情境提問中:系統剛問了第 3 題「除了目前記錄的內容，還有其他調味料或烹調方式需要補充或修改嗎？」'));
+  assert.ok(ctx.includes('情境提問中:系統剛問了第 2 題「除了目前辨識出的食材，還有其他需要補充的食材嗎？」'));
   assert.strictEqual(parseRequest({ group: 'B', dishes, history: [], message: 'x', scenario: 9 }).scenario, null);
-  // (11/14) only 3 questions: a 4th is no scenario question any more
+  // (11/27) only 2 questions: a 3rd / 4th is no scenario question any more
+  assert.strictEqual(parseRequest({ group: 'B', dishes, history: [], message: 'x', scenario: 3 }).scenario, null);
   assert.strictEqual(parseRequest({ group: 'B', dishes, history: [], message: 'x', scenario: 4 }).scenario, null);
 });
 t('CSV: seasonings, seasoningsSource, scenarioSec, scenario1..4', () => {

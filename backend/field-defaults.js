@@ -59,17 +59,20 @@
     return out.slice(0, SEASONING_MAX_ITEMS);
   }
 
-  /* ---------- scenario questions (teacher 11/01; 3 questions since 11/14) ----------
+  /* ---------- scenario questions (teacher 11/01; 2 questions since 11/27) ----------
      Asked after 「完成」 and before saving, in this order, one per page /
      message, in ALL groups with exactly these words (研究助理工作單「對話組
      AI 提問」 — the traditional group asks the same). Do not reword.
-     Teacher 11/14: the old questions 3 (調味料) and 4 (烹調方式) are merged
-     into question 3. Old records keep
-     their 4 answers (CSV scenario4); new records leave scenario4 empty. */
+     Teacher 11/14: the old questions 3 (調味料) and 4 (烹調方式) were merged
+     into question 3; teacher 11/27: question 3 (「除了目前記錄的內容，還有其他
+     調味料或烹調方式需要補充或修改嗎？」) is deleted. Old records keep their
+     questions and answers (record.scenario.prompts, CSV scenario3 / scenario4);
+     new records leave scenario3 and scenario4 empty. */
+  // (12/11, teacher) question 1 is asked at the START (before filling in /
+  // chatting) and names no 「主菜」: the user taps the dish that has food under it
   const SCENARIO_PROMPTS = [
-    '主菜下方是否還有其他食物？',
-    '除了目前辨識出的食材，還有其他需要補充的食材嗎？',
-    '除了目前記錄的內容，還有其他調味料或烹調方式需要補充或修改嗎？'
+    '哪一道菜的下面還有其他食物？請點選照片中的菜。',
+    '除了目前辨識出的食材，還有其他需要補充的食材嗎？'
   ];
   // labels only for old records (plate / bowl / cup / lunchbox / none)
   const CONTAINER_LABELS = { plate: '盤子', bowl: '碗', cup: '杯子', lunchbox: '便當盒', none: '直接拿' };
@@ -284,19 +287,24 @@
     return { name, grams, raw: typed };
   }
   /** (11/17) A scenario food box often holds several foods: 「薑絲5克以及青蔥」
-   *  -> ['薑絲5克', '青蔥']. Split at 以及 / 還有 / 和 / 跟 / 及 / 、 / ， / ,;
+   *  -> ['薑絲5克', '青蔥']. Split at 以及 / 還有 / 和 / 跟 / 及 / 、 / ， / ,
+   *  and (11/27) the position words in POSITION_SEPARATORS (上有 / 下方有 / 配 …);
    *  one piece (or nothing to split) -> [the text as it is]. */
-  const FOOD_SEPARATORS = /以及|還有|和|跟|及|[、，,]/;
+  // (11/27) also position words: 「醬燒肉塊上有薑絲下方有滷蛋」 -> 醬燒肉塊 / 薑絲 / 滷蛋
+  // (longest first, so 上面還有 is one separator, not 上面 + 還有)
+  const POSITION_SEPARATORS = ['上面還有', '上面有', '下面有', '下方有', '底下有', '旁邊有', '裡面有', '上有', '下有', '配'];
+  const FOOD_SEPARATORS = new RegExp(POSITION_SEPARATORS.join('|') + '|以及|還有|和|跟|及|[、，,]');
   // (11/17) food words whose 和 / 及 is not a separator: 鮭魚和風沙拉, 和牛漢堡, 及第粥
   // (和牛 only as the first word of a food; 及第 not inside 以及 — see splitFoods)
-  const SPLIT_PROTECTED = ['和菓子', '和風', '和牛', '和式', '及第'];
+  // (11/27 review) 配 is a separator, but not inside 配菜 / 搭配 / 配方 / 配料
+  const SPLIT_PROTECTED = ['和菓子', '和風', '和牛', '和式', '及第', '配菜', '搭配', '配方', '配料'];
   function splitFoods(text){
     // a thousands comma is part of a number, not a separator: 1,000克 -> 1000克
     const raw = String(text || '').trim().replace(/([0-9０-９])[,，](?=[0-9０-９]{3})/g, '$1');
     // protected words are swapped for placeholders (private-use characters) while splitting
     // 和牛 only at the start or right after a separator (「豬肉和牛肉」 is 豬肉 + 牛肉);
     // 及第 not inside 以及 (「白飯以及第二碗湯」); the others anywhere
-    const protectAt = (w, before) => (w === '和牛' ? before === '' || /(以及|還有|和|跟|及|[、，,\s])$/.test(before)
+    const protectAt = (w, before) => (w === '和牛' ? before === '' || new RegExp('(' + POSITION_SEPARATORS.join('|') + '|以及|還有|和|跟|及|[、，,\\s])$').test(before)
       : w === '及第' ? !/以$/.test(before) : true);
     let masked = raw;
     SPLIT_PROTECTED.forEach((w, i) => {
@@ -323,7 +331,7 @@
   }
 
   return {
-    PORTION_GRAMS_MIN, PORTION_GRAMS_MAX, validGrams, parseGrams, gramsIn, splitFoods, SPLIT_PROTECTED,
+    PORTION_GRAMS_MIN, PORTION_GRAMS_MAX, validGrams, parseGrams, gramsIn, splitFoods, SPLIT_PROTECTED, POSITION_SEPARATORS,
     DEFAULT_COUNT, MAX_CARDS_PER_PAGE, OPTIONS, FIELDS, CONTAINER_LABELS, FOOD_TYPES, FOOD_TYPE_LABELS, DEFAULTS, APPLICABLE, CARD_GROUPS, CARD_GROUPS_BY_TYPE, COOKING_KEYWORDS, COOKING_EXCEPTIONS,
     normalizeFoodType, cookingFromName, defaultsFor, applicableFields, alwaysCounted, cardGroups, guessFoodType,
     SEASONING_OPTIONS, SEASONING_NONE, SEASONING_OTHER, SEASONING_DEFAULT, SEASONING_MAX_CHARS, seasoningsApply, cleanSeasonings, DEFAULT_COOKING,

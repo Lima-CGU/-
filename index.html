@@ -201,6 +201,21 @@
               <button type="button" class="btn report-delete-yes" id="reportDeleteYes">刪除</button>
             </div>
             <div class="kcal-explain" id="reportKcalExplain" hidden></div>
+            <!-- (12/11) a composite dish (炒三色蔬菜): its ingredients and ratio, 修改 = type or say 2:1:1 -->
+            <div class="report-composite" id="reportComposite" hidden>
+              <div class="report-composite-line">
+                <span class="report-composite-text" id="reportCompositeText"></span>
+                <button type="button" class="report-other-btn" id="reportCompositeEdit">修改</button>
+              </div>
+              <div class="report-season-other report-composite-row" id="reportCompositeRow" hidden>
+                <input type="text" class="report-season-input" id="reportCompositeInput" maxlength="30" placeholder="例如 2:1:1" aria-label="輸入比例,例如 2:1:1">
+                <button type="button" class="report-voice-btn scenario-mic-btn" id="reportCompositeMic" aria-label="用說的">
+                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M6 11a6 6 0 0 0 12 0M12 17v3M9 20h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+                </button>
+                <button type="button" class="btn btn-primary report-season-add" id="reportCompositeOk">確定</button>
+              </div>
+              <p class="report-grams-msg" id="reportCompositeMsg" role="alert" hidden></p>
+            </div>
             <!-- Group A: one field per page (份量 → 數量 → 容器 → 烹調 → 糖 → 鹽,
                  fields that don't apply to the food type are skipped) -->
             <div class="report-step" id="reportStep">
@@ -223,6 +238,8 @@
                 </div>
               </div>
               <p class="report-step-current" id="reportStepCurrent" hidden></p>
+              <!-- (12/11 方案①) A, a food added at the scenario questions: only 份量 is asked; the rest are presets -->
+              <p class="report-preset-note" id="reportPresetNote" hidden></p>
               <div class="detail-option-list report-cards" id="reportStepCards"></div>
               <!-- 調味 page: 「其他」 opens this box for a seasoning of one's own -->
               <div class="report-season-other" id="reportSeasonOther" hidden>
@@ -247,18 +264,36 @@
             </div>
           </div>
         </div>
-        <!-- Group A (11/01): the four scenario questions after 「完成」, one per page -->
+        <!-- (12/11) the scenario questions, ALL groups (same block): question 1
+             at the start (pick the dish on the photo / in the list, then say what
+             is under it), question 2 after 「完成」 -->
         <div class="report-scenario" id="reportScenario" hidden>
           <p class="report-scenario-no" id="reportScenarioNo"></p>
           <p class="report-scenario-q" id="reportScenarioQ"></p>
-          <p class="report-scenario-added" id="reportScenarioAdded" hidden></p>
+          <p class="scenario-list-hint" id="scenarioListHint" hidden></p>
+          <div class="scenario-dish-list" id="scenarioDishList"></div>
+          <div class="scenario-chips" id="scenarioChips" hidden></div>
+          <div class="scenario-chip-edit" id="scenarioChipEdit" hidden>
+            <input type="text" class="report-season-input" id="scenarioChipInput" maxlength="30" aria-label="修改補充的食物">
+            <div class="scenario-chip-edit-btns">
+              <button type="button" class="btn btn-primary" id="scenarioChipSave">修改</button>
+              <button type="button" class="btn report-delete-yes" id="scenarioChipDelete">刪除</button>
+              <button type="button" class="btn btn-outline" id="scenarioChipCancel">取消</button>
+            </div>
+          </div>
+          <p class="report-scenario-added" id="reportScenarioAdded" role="status" hidden></p>
           <div class="report-scenario-input" id="reportScenarioInputRow" hidden>
+            <label class="scenario-input-label" id="reportScenarioInputLabel" for="reportScenarioInput"></label>
             <input type="text" class="report-season-input" id="reportScenarioInput" maxlength="30" placeholder="請輸入要補充的食物" aria-label="請輸入要補充的食物">
+            <button type="button" class="report-voice-btn scenario-mic-btn" id="reportScenarioMic" aria-label="用說的">
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M6 11a6 6 0 0 0 12 0M12 17v3M9 20h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            </button>
             <button type="button" class="btn btn-primary" id="reportScenarioSubmit">送出</button>
           </div>
           <div class="report-scenario-actions">
-            <button type="button" class="btn btn-outline" id="reportScenarioYes">有，回去修改</button>
-            <button type="button" class="btn btn-primary" id="reportScenarioNo2">沒有，下一題</button>
+            <button type="button" class="btn btn-outline" id="scenarioBackBtn" hidden>上一步</button>
+            <button type="button" class="btn btn-outline" id="reportScenarioYes">有，補充食物</button>
+            <button type="button" class="btn btn-primary" id="reportScenarioNo2">都沒有</button>
           </div>
         </div>
         <!-- Group B (chat) only: the conversation, under the photo -->
@@ -460,6 +495,7 @@
 
 <!-- field options / food-type presets: the same file the backend uses -->
 <script src="backend/field-defaults.js"></script>
+<script src="backend/composite-dishes.js"></script>
 <script src="voice-match.js"></script>
 <script src="calorie.js"></script>
 <script src="sync.js"></script>

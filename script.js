@@ -342,11 +342,13 @@
   // events never carry the typed words; the record keeps A's added food names
   // input: 'button' (沒有,下一題 / 有,回去修改), 'typed' (A: a food typed
   // and sent) or 'message' (B/C: a chat message) — decides how it is counted
-  function recordScenarioAnswer(no, answer, extra, input, attemptId){
+  function recordScenarioAnswer(no, answer, extra, input, attemptId, source){
     const st = scenarioState();
     if (st) st.answers.push({ no, answer, input, at: new Date().toISOString(), ...(extra || {}) });
     // (B/C: the message's attemptId links it to its message_submitted)
-    logEvent('scenario_answered', { actor: 'user', attemptId: attemptId || null, detail: { no, answer, input } });
+    // (12/11) question 1: the dish the food is under (detail.underDish, added field)
+    const under = extra && Number.isInteger(extra.underDish) ? { underDish: extra.underDish } : {};
+    logEvent('scenario_answered', { actor: 'user', attemptId: attemptId || null, source: source || null, detail: { no, answer, input, ...under } });
   }
   function scenarioRecord(){
     const st = scenarioState();
@@ -367,7 +369,8 @@
   // confirm) and a picked one 1; everything else 1.
   function userActionWeight(e){
     if (e.event === 'message_submitted') return e.source === 'suggestion' ? 1 : 2;
-    if (e.event === 'dish_renamed') return e.detail && e.detail.inputType === 'typed' ? 2 : 1;
+    if (e.event === 'composite_ratio_set') return 2;
+    if (e.event === 'dish_renamed' || e.event === 'scenario_food_edited') return e.detail && e.detail.inputType === 'typed' ? 2 : 1;
     // (11/17) grams typed on the 份量 page: input 1 + confirm 1 (like a typed rename)
     if ((e.event === 'field_set' || e.event === 'field_changed') && e.field === 'portionGrams' && e.detail && e.detail.inputType === 'typed') return 2;
     // (11/01 fix) a scenario answer: a button = 1; text typed and sent = 2
@@ -383,7 +386,11 @@
   // (11/01) finish_pressed = each tap on 「完成」 (counted); final_confirmed is
   // now logged when the meal is really saved, after the last scenario answer,
   // and is no longer counted (it is not a tap of its own) — 待研究助理確認
-  const USER_ACTION_EVENTS = ['finish_pressed', 'scenario_answered', 'dish_reviewed', 'options_next', 'item_selected', 'edit_opened', 'field_set', 'field_changed', 'dish_renamed', 'count_changed', 'dish_added', 'dish_deleted', 'message_submitted'];
+  // (12/11) scenario_under_dish_selected = tapping a dish (question 1) = 1, like item_selected
+  // (12/11) question 2's chips: scenario_food_edited (typed: input + confirm = 2,
+  // like a typed rename) / scenario_food_deleted (1, like dish_deleted)
+  // (12/11) composite_ratio_set (A, typed / said ratio: input + confirm = 2)
+  const USER_ACTION_EVENTS = ['finish_pressed', 'scenario_answered', 'scenario_under_dish_selected', 'scenario_food_edited', 'scenario_food_deleted', 'composite_ratio_set', 'dish_reviewed', 'options_next', 'item_selected', 'edit_opened', 'field_set', 'field_changed', 'dish_renamed', 'count_changed', 'dish_added', 'dish_deleted', 'message_submitted'];
   // What goes onto the record: events, the new times and userActionCount.
   function taskSummary(){
     const task = currentTask;
@@ -406,7 +413,10 @@
     // (11/01) only changes made before the first scenario question — answers to
     // the questions never count as the first edit, in any group (a 完成 that was
     // cancelled at the 資訊不完整 prompt doesn't cut it off)
-    const finishSeq = seqOf('scenario_prompt_shown') || Infinity;
+    // (12/11) question 1 is asked at the START now: the cut is the last
+    // question (asked after 「完成」); question 1's answers are never edits
+    // (its dish_added are system events, scenario_* are not FIRST_EDIT_EVENTS)
+    const finishSeq = (own.find(e => e.event === 'scenario_prompt_shown' && e.detail && e.detail.no === SCENARIO_PROMPTS.length) || {}).seq || Infinity;
     const firstEdit = draftSeq ? own.find(e => e.seq > draftSeq && e.seq < finishSeq && e.actor === 'user' && FIRST_EDIT_EVENTS.includes(e.event)) : null;
     const userActionCount = draftSeq && finSeq ? own.filter(e => e.seq >= draftSeq && e.seq <= finSeq
       && e.actor === 'user' && USER_ACTION_EVENTS.includes(e.event)).reduce((n, e) => n + userActionWeight(e), 0) : null;
@@ -432,6 +442,14 @@
           const first = own.find(e => e.event === 'scenario_prompt_shown' && e.detail && e.detail.no === 1);
           const last = own.filter(e => e.event === 'scenario_answered' && e.detail && e.detail.no === SCENARIO_PROMPTS.length).pop();
           return first && last ? sec({ ms: first.elapsedMs }, { ms: last.elapsedMs }) : null;
+        })(),
+        // (12/11) new: question 1 (now at the start) and question 2 (after 完成)
+        // each on its own, first shown -> its last answer (scenarioSec keeps its definition)
+        ...(() => {
+          const shown = no => own.find(e => e.event === 'scenario_prompt_shown' && e.detail && e.detail.no === no);
+          const lastAns = no => own.filter(e => e.event === 'scenario_answered' && e.detail && e.detail.no === no).pop();
+          const span = no => (shown(no) && lastAns(no) ? sec({ ms: shown(no).elapsedMs }, { ms: lastAns(no).elapsedMs }) : null);
+          return { scenario1Sec: span(1), scenario2Sec: span(2) };
         })()
       },
       userActionCount,
@@ -1940,7 +1958,9 @@
   let candidateSelectedIndex = 0;
   let candidateOnClose = null;
   let candidateOnConfirm = null;
+  let candidatePrepare = null; // (round 2) async text -> prepared foods (Group A rename)
   let candidateHideTimer = null;
+  const CANDIDATE_LOADING_TEXT = candidateLoading ? candidateLoading.textContent : '';
 
   function renderCandidateList(){
     candidateList.innerHTML = '';
@@ -1994,6 +2014,7 @@
     candidateSelectedIndex = choices.length ? 0 : -1;
     candidateOnClose = onClose || null;
     candidateOnConfirm = opts.onConfirm || null;
+    candidatePrepare = opts.prepare || null;
     candidateCustomInput.hidden = !opts.allowCustom;
     candidateCustomInput.value = '';
     candidateLoading.hidden = !opts.loading;
@@ -2019,6 +2040,7 @@
     candidateChoices = [];
     candidateOnClose = null;
     candidateOnConfirm = null;
+    candidatePrepare = null;
     candidateCustomInput.hidden = true;
     candidateCustomInput.value = '';
     candidateLoading.hidden = true;
@@ -2040,9 +2062,12 @@
     // (Safari ends an IME choice with keyCode 229 and isComposing false)
     if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229){ e.preventDefault(); candidateConfirmBtn.click(); }
   });
-  candidateConfirmBtn.addEventListener('click', () => {
+  let candidateBusy = false;
+  candidateConfirmBtn.addEventListener('click', async () => {
+    if (candidateBusy) return;
     const det = candidateTargetDet;
-    const custom = candidateCustomInput.hidden ? '' : candidateCustomInput.value.trim().slice(0, DISH_NAME_MAX); // (a longer name made the record fail validation)
+    const typedRaw = candidateCustomInput.hidden ? '' : candidateCustomInput.value.trim();
+    let custom = typedRaw.slice(0, DISH_NAME_MAX); // (a longer name made the record fail validation)
     const choice = candidateChoices[candidateSelectedIndex];
     if (det && !custom && !choice && !candidateCustomInput.hidden){
       showToast('請選一個菜名,或自己輸入');
@@ -2050,11 +2075,37 @@
     }
     const onConfirm = candidateOnConfirm;
     const prevCategory = det ? det.category : null;
+    // (teacher 11/27 round 2) Group A rename: the typed text goes through
+    // homophones -> connector split -> dictionary split first (prepareFoodInput);
+    // the first food is the name, the others come back to onConfirm
+    let prep = null;
+    if (det && custom && candidatePrepare){
+      const prepare = candidatePrepare;
+      candidateBusy = true;
+      const ctrls = [candidateConfirmBtn, candidateCancelBtn, candidateCustomInput];
+      ctrls.forEach(el => { el.disabled = true; });
+      candidateLoading.textContent = '整理中…';
+      candidateLoading.hidden = false;
+      try { prep = await prepare(typedRaw.slice(0, 80)); }
+      catch (err){ prep = null; }
+      finally {
+        candidateBusy = false;
+        ctrls.forEach(el => { el.disabled = false; });
+        candidateLoading.hidden = true;
+        candidateLoading.textContent = CANDIDATE_LOADING_TEXT;
+      }
+      // the sheet was closed / reset while the server answered
+      if (candidateTargetDet !== det) return;
+      if (prep && prep.foods.length) custom = prep.foods[0].name.slice(0, DISH_NAME_MAX);
+    }
+    const restCount = prep ? prep.foods.length - 1 : 0;
+    const how = { inputType: 'typed', typed: typedRaw || null, prep };
     if (det && custom && custom === splitNameConfidence(det.name || '').name){
       // (audit 11/17) the same name typed again: nothing changes (no rename, the
-      // confidence stays) — the sheet just closes
+      // confidence stays) — the sheet just closes. (round 2) Other foods in the
+      // same text are still added.
       closeCandidateDialog();
-      if (onConfirm) onConfirm(det, prevCategory, { inputType: 'typed', unchanged: true });
+      if (onConfirm) onConfirm(det, prevCategory, { ...how, unchanged: !restCount, nameKept: true });
       return;
     }
     if (det && custom){
@@ -2071,7 +2122,7 @@
       setConfirmState(det, 'confirmed');
     }
     closeCandidateDialog();
-    if (det && onConfirm) onConfirm(det, prevCategory, { inputType: custom ? 'typed' : 'picked' });
+    if (det && onConfirm) onConfirm(det, prevCategory, custom ? how : { inputType: 'picked', typed: null });
   });
 
   // Low-confidence auto-detected dishes queue up here and are reviewed one
@@ -2623,12 +2674,18 @@
           box: null, displayBox: null, source: d.source || 'chat', tapPoint: null,
           foodType: d.foodType || 'other', fieldSource: savedFieldSource(d),
           ...(d.scenarioNo ? { scenarioNo: d.scenarioNo } : {}),
+          // (12/11) question 1: the dish it is under — its number in THIS record (null if that dish was deleted)
+          ...(d.underDishId ? { underDish: (() => { const i = currentDetections.findIndex(x => x.id === d.underDishId); return i >= 0 ? i + 1 : null; })(), underDishName: d.underDishName || null } : {}),
+          ...(d.splitFromDish ? { splitFromDish: d.splitFromDish, splitFromNo: d.splitFromNo } : {}),
           // (11/17) what the user typed, when the name was cleaned (殭屍 → 薑絲, 180克 → portionGrams)
           ...(d.inputText ? { inputText: d.inputText } : {}),
           // (A: an added food can be walked through to 完成這道菜 too)
           ...(chatMode ? {} : { userReviewed: !!d.userReviewed }),
+          // (方案①) A: only 份量 was asked (true) / every page was opened from question 2 (false)
+          ...(!chatMode && d.source === 'scenario' ? { sizeOnlyPages: d.userReviewed ? !d.allSteps : null } : {}),
           notes: [...(d.notes || [])],
           ...(d.count || d.countable ? { count: d.count || null, countUnit: d.countUnit || null, countEdits: d.countEdits || 0, countable: true, ...(chatMode ? { countConfirmed: !!d.countConfirmed } : {}) } : {}),
+          ...savedComposite(d),
           nutrition: savedNutrition(d),
           thumbUrl
         };
@@ -2657,12 +2714,15 @@
         } : {}),
         // calorie result for this dish (match level, matched item, source,
         // numbers, explanation); null when never calculated (Group B for now)
+        ...savedComposite(d),
         nutrition: savedNutrition(d),
         // Group B only: notes from the chat, the AI's original recognition,
         // and the name before a rename made in the chat
         ...(d.notes ? { notes: [...d.notes] } : {}),
         ...(d.aiOriginal ? { aiOriginal: { ...d.aiOriginal } } : {}),
         ...(d.renamedFrom ? { renamedFrom: d.renamedFrom } : {}),
+        // (11/27) a rename typed as a sentence and split into several foods: the sentence as typed
+        ...(d.inputText ? { inputText: d.inputText } : {}),
         thumbUrl
       };
     }));
@@ -2674,7 +2734,7 @@
     const meta = currentMealMeta || newMealMeta();
     const doneAt = new Date().toISOString();
     meta.editLog.addedDishes = allDets.filter(d => d.addedByUser || d.onPhoto === false)
-      .map(d => ({ name: splitNameConfidence(d.name || '').name, source: d.source === 'scenario' ? 'scenario' : d.onPhoto === false ? 'chat' : 'user' }));
+      .map(d => ({ name: splitNameConfidence(d.name || '').name, source: d.source === 'scenario' || d.source === 'rename-split' ? d.source : d.onPhoto === false ? 'chat' : 'user' }));
     let photoUpload = null;
     let photoInfo = { saved: false, reason: 'disabled' };
     if (SAVE_PHOTOS){
@@ -3251,8 +3311,29 @@
     const shown = dishFields(det);
     return ACTIVE_FIELDS.filter(f => !shown.includes(f));
   }
+  /* (12/11 方案①) Group A: a food added at the scenario questions (薑絲, 滷蛋)
+     asks only 份量 (size or grams) — plus 數量 only when its count is still
+     unknown (a count is never guessed). 烹調 / 調味 / 糖 / 鹽 keep the presets
+     (fieldSource 'default', shown as 預設). Tapped on question 2 it gets every
+     page like any dish (det.allSteps). Photo dishes and B/C: unchanged. */
+  function quickExtra(det){
+    return !chatMode && !!det && det.onPhoto === false && det.source === 'scenario' && !det.allSteps;
+  }
   function reportSteps(det){
     const fields = dishFields(det);
+    if (quickExtra(det)){
+      // 只問份量；數量只在還沒經使用者確認時問（一旦出現就保留，可以調到 2 以上）；
+      // 沒有預設值的欄位（或「還要補充其他欄位」打開的欄位）也要問，否則填不完。
+      const v = det.detail || {};
+      const extra = det.extraFields || [];
+      if (hasCountStep(det) && (!Number.isInteger(det.count) || (det.fieldSource || {}).count !== 'user')) det.askCount = true;
+      return STEP_ORDER.filter(f => (
+        f === 'size' ? fields.includes('size')
+        : f === 'count' ? hasCountStep(det) && !!det.askCount
+        : f === 'seasonings' ? false
+        : fields.includes(f) && (extra.includes(f) || v[f] == null)
+      ));
+    }
     return STEP_ORDER.filter(f => (f === 'count' ? hasCountStep(det) : f === 'seasonings' ? hasSeasonings(det) : fields.includes(f)));
   }
 
@@ -3411,6 +3492,7 @@
         count: Number.isInteger(det.count) && (!chatMode || det.countConfirmed) ? det.count : null,
         countUnit: det.countUnit || null,
         foodType: det.foodType || null,
+        composite: det.composite || null, // (12/11) a ratio the user gave
         group: STUDY_GROUP,
         reason
       }
@@ -3419,8 +3501,10 @@
 
   function selectedReportDet(){
     return currentDetections.find(d => d.id === reportSelectedId)
-      || reportExtraDets.find(d => d.id === reportSelectedId) || null;
+      || extraDets().find(d => d.id === reportSelectedId) || null;
   }
+  // (12/11) foods added off the photo: A's list, or (B/C) the chat's
+  function extraDets(){ return chatMode ? chatExtraDets : reportExtraDets; }
 
   // White hollow = not filled, green ring = selected, solid green = filled.
   function refreshMarkerStates(){
@@ -3432,7 +3516,7 @@
       const done = reportActive && (chatMode ? !!d.chatDescribed : isDishReviewed(d));
       m.classList.toggle('marker-empty', reportActive && !done);
       m.classList.toggle('marker-done', done);
-      m.classList.toggle('marker-active', reportActive && d.id === reportSelectedId);
+      m.classList.toggle('marker-active', reportActive && (reportScenarioOn ? d === scenarioUnderDet : d.id === reportSelectedId));
       if (reportActive){
         m.setAttribute('role', 'button');
         m.setAttribute('tabindex', '0');
@@ -3457,8 +3541,14 @@
   // Footer: "已填 N / 總數 道" while anything is unfilled — plus "下一道 ›"
   // once the selected dish is itself filled — and only "完成" when every
   // dish is filled. Called on every select / field / rename / add / delete.
+  // (12/11) Group A: the foods added at scenario question 1 are dishes like
+  // the photo's — walked through (份量, 烹調 …) and needed for 完成; question
+  // 2's (ingredients, asked after 完成) are not
+  function requiredReportDets(){
+    return currentDetections.concat(reportExtraDets.filter(d => d.scenarioNo === 1));
+  }
   function updateReportDone(){
-    const all = currentDetections;
+    const all = requiredReportDets();
     const filled = all.filter(d => !d.loading && isDishReviewed(d)).length;
     // (an empty photo is fine once foods were added through the questions)
     const allDone = (all.length > 0 || reportExtraDets.length > 0) && filled === all.length;
@@ -3466,7 +3556,7 @@
     // (11/07) all filled and foods were added through the questions: the
     // meal's 「共 N 道菜＋M 項補充食材」 (question 2 adds ingredients, not dishes)
     if (allDone){
-      reportProgress.textContent = reportExtraDets.length ? `共 ${dishCountText(all.concat(reportExtraDets))}` : '';
+      reportProgress.textContent = reportExtraDets.length ? `共 ${dishCountText(currentDetections.concat(reportExtraDets))}` : '';
       reportProgress.hidden = !reportExtraDets.length;
     } else {
       reportProgress.textContent = `已填 ${filled} / ${all.length} 道`;
@@ -3607,7 +3697,7 @@
   // (with no dish open: after the one edited last — 1 → 2 → 3, then wrap)
   let lastReportDishId = null;
   function nextUnfilledReportDet(){
-    const all = currentDetections;
+    const all = requiredReportDets();
     const from = selectedReportDet() || all.find(d => d.id === lastReportDishId) || null;
     const start = all.indexOf(from); // -1: nothing edited yet -> from dish 1
     for (let k = 1; k <= all.length; k++){
@@ -4028,6 +4118,142 @@
     return det.reportThumb;
   }
 
+  /* (12/11) 組合菜 (backend/composite-dishes.js): a dish like 炒三色蔬菜 is
+     calculated from its ingredients by a ratio — 1:1:1 (default) until the
+     user gives numbers. A: 「成分：玉米、青豆、紅蘿蔔（1:1:1，預設）」 under the
+     dish + 修改 (type or 🎤). 「玉米比較多」 (no numbers) changes nothing and
+     asks for numbers. B/C: said in the chat (chat.js parses it the same way). */
+  const PictaComposite = window.PictaComposite;
+  function compositeOf(det){
+    const c = PictaComposite && det && PictaComposite.compositeFor(det.name);
+    if (!c) return null;
+    // (review) the food data has the dish itself: calculated as one item, no ratio
+    const st = window.PictaCalorie && det.id ? window.PictaCalorie.getState(det.id) : null;
+    if (st && st.result && st.result.match && st.result.match !== 'composite') return null;
+    const own = det.composite && PictaComposite.validRatio(det.composite.ratio, c.parts) ? det.composite : null;
+    return { parts: c.parts, ratio: own ? own.ratio.slice() : PictaComposite.defaultRatio(c.parts), ratioSource: own ? own.ratioSource : 'default' };
+  }
+  // 「烹調、調味、糖、鹽先用預設：水煮、沒有特別調味、無糖、鹽 1/4 茶匙」
+  function renderPresetNote(det){
+    const el = document.getElementById('reportPresetNote');
+    if (!el) return;
+    const on = quickExtra(det) && !det.loading;
+    el.hidden = !on;
+    if (!on) return;
+    const v = det.detail || {};
+    const fields = dishFields(det);
+    const parts = [];
+    if (fields.includes('cookingMethod') && v.cookingMethod) parts.push(['烹調', v.cookingMethod]);
+    if (hasSeasonings(det) && seasoningsOf(det).length) parts.push(['調味', seasoningsOf(det).join('、')]);
+    if (fields.includes('sugar') && v.sugar) parts.push(['糖', v.sugar]);
+    if (fields.includes('salt') && v.salt) parts.push(['鹽', v.salt]);
+    const src = det.fieldSource || {};
+    const mark = k => (src[{ 烹調: 'cookingMethod', 調味: 'seasonings', 糖: 'sugar', 鹽: 'salt' }[k]] === 'default' ? '（預設）' : '');
+    el.textContent = '';
+    if (parts.length){
+      el.append('其他用預設：');
+      parts.forEach(([k, x], i) => {
+        if (i) el.append('、');
+        const span = document.createElement('span');
+        span.className = 'nowrap';
+        span.textContent = `${k} ${x}${mark(k)}`;
+        el.append(span);
+      });
+      el.append('。要改的話，在最後一題點這樣食物。');
+    }
+    el.hidden = !parts.length;
+  }
+  function savedComposite(d){
+    const c = compositeOf(d);
+    return c ? { composite: c } : {};
+  }
+  const reportComposite = document.getElementById('reportComposite');
+  const reportCompositeRow = document.getElementById('reportCompositeRow');
+  const reportCompositeInput = document.getElementById('reportCompositeInput');
+  const reportCompositeMsg = document.getElementById('reportCompositeMsg');
+  const COMPOSITE_ASK = '請用數字說比例，例如「2:1:1」或「玉米:青豆:紅蘿蔔 2:1:1」。大概幾比幾？';
+  function setCompositeMsg(text){
+    if (!reportCompositeMsg) return;
+    reportCompositeMsg.textContent = text || '';
+    reportCompositeMsg.hidden = !text;
+  }
+  function renderReportComposite(det){
+    if (!reportComposite) return;
+    const c = !chatMode && det && !det.loading ? compositeOf(det) : null;
+    if (!c || reportCompositeDetId !== (det && det.id)){
+      if (compositeRecognition){ try { compositeRecognition.abort(); } catch (err){ /* ended */ } compositeRecognition = null; }
+      compositeVoiceUsed = false;
+      reportCompositeRow.hidden = true;
+      setCompositeMsg('');
+      reportCompositeDetId = det ? det.id : null;
+    }
+    reportComposite.hidden = !c;
+    if (!c) return;
+    document.getElementById('reportCompositeText').textContent =
+      `成分：${c.parts.join('、')}（${c.ratio.join(':')}${c.ratioSource === 'user' ? '' : '，預設'}）`;
+  }
+  var reportCompositeDetId = null;
+  var compositeVoiceUsed = false;
+  document.getElementById('reportCompositeEdit')?.addEventListener('click', () => {
+    const det = selectedReportDet();
+    if (!det || !compositeOf(det)) return;
+    reportCompositeRow.hidden = !reportCompositeRow.hidden;
+    setCompositeMsg('');
+    if (!reportCompositeRow.hidden){
+      logUserAction('composite_ratio_opened', { target: dishNoOf(det) }); // recorded, not counted
+      reportCompositeInput.value = '';
+      compositeVoiceUsed = false;
+      reportCompositeInput.focus();
+    }
+    sizeReportPhotoSlot();
+  });
+  function submitCompositeRatio(){
+    const det = selectedReportDet();
+    const c = det && compositeOf(det);
+    const text = reportCompositeInput.value.trim().slice(0, 30);
+    if (!c || !text) return;
+    const parsed = PictaComposite.parseRatio(text, c.parts);
+    const source = compositeVoiceUsed ? 'voice' : 'typed';
+    if (!parsed || !parsed.ratio){
+      // no numbers (「玉米比較多」) / not a ratio: nothing is guessed
+      logEvent('composite_ratio_unclear', { actor: 'user', target: dishNoOf(det), field: 'compositeRatio', status: 'failed', source, detail: { chars: text.length, vague: !!(parsed && parsed.vague) } });
+      setCompositeMsg(COMPOSITE_ASK);
+      sizeReportPhotoSlot();
+      return;
+    }
+    const before = c.ratio.join(':');
+    const after = parsed.ratio.join(':');
+    const wasComplete = isDishComplete(det);
+    logEvent('composite_ratio_set', { actor: 'user', target: dishNoOf(det), field: 'compositeRatio', before, after, attemptId: nextAttemptId(), source,
+      detail: { inputType: 'typed', parts: c.parts.slice(), sourceBefore: c.ratioSource } });
+    det.composite = { ratio: parsed.ratio.slice(), ratioSource: 'user' };
+    compositeVoiceUsed = false;
+    reportCompositeRow.hidden = true;
+    setCompositeMsg('');
+    renderReportComposite(det);
+    if (isDishComplete(det)) notifyDishDetailComplete(det, wasComplete ? 'changed' : 'completed');
+    sizeReportPhotoSlot();
+  }
+  document.getElementById('reportCompositeOk')?.addEventListener('click', submitCompositeRatio);
+  reportCompositeInput?.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing){ e.preventDefault(); submitCompositeRatio(); } });
+  var compositeRecognition = null;
+  document.getElementById('reportCompositeMic')?.addEventListener('click', e => {
+    const btn = e.currentTarget;
+    if (compositeRecognition){ try { compositeRecognition.abort(); } catch (err){ /* ended */ } compositeRecognition = null; btn.classList.remove('is-listening'); logVoice('voice_stopped', 'composite', { actor: 'user' }); return; }
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor){ logVoice('voice_failed', 'composite', { reason: 'unsupported' }); setCompositeMsg('這個瀏覽器不支援語音輸入，請直接打字'); return; }
+    const rec = new Ctor();
+    rec.lang = 'zh-TW'; rec.interimResults = true; rec.continuous = false;
+    rec.onresult = ev => { let t = ''; for (let i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript; reportCompositeInput.value = t.slice(0, 30); compositeVoiceUsed = true; };
+    rec.onerror = ev => { logVoice('voice_failed', 'composite', { reason: ev.error || 'unknown', task: rec.task }); };
+    rec.onend = () => {
+      if (!rec.loggedEnd){ rec.loggedEnd = true; logVoice('voice_ended', 'composite', { chars: reportCompositeInput.value.length, task: rec.task }); }
+      if (compositeRecognition === rec){ compositeRecognition = null; btn.classList.remove('is-listening'); }
+    };
+    try { rec.start(); rec.task = currentTask; compositeRecognition = rec; btn.classList.add('is-listening'); logVoice('voice_started', 'composite', { actor: 'user' }); }
+    catch (err){ logVoice('voice_failed', 'composite', { reason: 'start-failed' }); setCompositeMsg('語音無法啟動，請直接打字'); }
+  });
+
   function renderReportPanel(){
     const det = selectedReportDet();
     reportEmptyHint.hidden = !!det;
@@ -4043,6 +4269,8 @@
     reportDeleteBtn.disabled = !!det.loading;
     renderReportStep(det);
     renderReportKcal();
+    renderReportComposite(det);
+    renderPresetNote(det);
 
     reportDishThumb.removeAttribute('src');
     // an added (not on the photo) dish has no crop: no empty image box
@@ -4053,10 +4281,23 @@
   }
 
   function selectReportDish(id){
+    if (!id && scenarioReturnTo2 && reportActive && !chatMode && !isSavingMeal){
+      // (12/11) a dish opened from question 2 is closed (完成這道菜 / deleted): back to the question
+      scenarioReturnTo2 = false;
+      reportSelectedId = null;
+      reportScreenEl.classList.remove('report-stepping');
+      stopReportListening();
+      setReportVoiceMsg('');
+      logEvent('scenario_returned', { actor: 'system', detail: { no: SCENARIO_PROMPTS.length } });
+      refreshMarkerStates();
+      renderReportPanel();
+      showReportScenario();
+      return;
+    }
     if (id !== reportSelectedId){
       stopReportListening();
       setReportVoiceMsg('');
-      const det = currentDetections.concat(reportExtraDets).find(d => d.id === id);
+      const det = currentDetections.concat(extraDets()).find(d => d.id === id);
       if (det) det.step = null; // -> the first page
       photoPeek = false;
     }
@@ -4072,7 +4313,8 @@
   }
 
   function onReportMarkerTap(det){
-    if (reportAddingDish || reportScenarioOn) return; // (answer the question, or 有 → back to the dishes)
+    if (reportScenarioOn){ onScenarioDishTap(det, 'marker'); return; } // (12/11) question 1: the dish with food under it
+    if (reportAddingDish) return;
     if (chatMode){ toggleChatDish(det); return; }
     if (reportSelectedId !== det.id) logReportSelect(det, 'user', 'marker');
     selectReportDish(det.id);
@@ -4086,6 +4328,7 @@
 
   function enterReportMode(){
     reportActive = true;
+    scenarioReturnTo2 = false;
     reportExtraDets = [];
     reportEmptyHint.textContent = REPORT_EMPTY_HINT;
     hideReportScenario();
@@ -4110,6 +4353,10 @@
       if (isDishComplete(d)) notifyDishDetailComplete(d, 'completed');
     });
     goToScreen('report');
+    // (12/11, teacher) scenario question 1 first — before filling in (A) /
+    // the chat (B/C); B/C's opening message comes once it is answered
+    const st = scenarioState();
+    if (st && st.next === 1) showReportScenario();
     requestAnimationFrame(() => {
       sizeReportPhotoSlot();
       layoutRecognizePhoto(false);
@@ -4145,7 +4392,8 @@
   let photoPeek = false;
   let lastReportStripH = 0; // (A) the strip's height with a dish open, last computed
   let peekOverflow = false;  // (A) the enlarged photo was kept larger than the page fits
-  const photoCompactMode = () => reportActive && (chatMode || !!reportSelectedId);
+  // (12/11) not while a scenario question shows (the photo is tapped to pick a dish)
+  const photoCompactMode = () => reportActive && !reportScenarioOn && (chatMode || !!reportSelectedId);
   function sizeReportPhotoSlot(){
     if (!reportActive) return;
     const nw = recognizePhoto.naturalWidth;
@@ -4158,7 +4406,7 @@
     const selDet = reportSelectedId && !chatMode ? reportExtraDets.find(d => d.id === reportSelectedId) : null;
     const compact = photoCompactMode() && !photoPeek;
     let h = compact ? Math.max(PHOTO_COMPACT_MIN_PX, normal * PHOTO_COMPACT_SHARE) : normal;
-    if (chatMode){
+    if (chatMode && !reportScenarioOn){
       // (11/07, large system text) the photo — even tapped large — never
       // takes the chat log's last lines or runs under the footer: at most
       // the room the footer leaves minus CHAT_LOG_MIN_PX (normal text sizes
@@ -4167,15 +4415,15 @@
       const room = chatBodyRoom();
       if (room > 0) h = Math.max(Math.min(h, CHAT_PHOTO_MIN_PX), Math.min(h, room - CHAT_LOG_MIN_PX));
     }
-    if (!chatMode){
+    if (!chatMode || reportScenarioOn){
       const fit = width * nh / nw;
       const room = reportPhotoRoom();
       if (room > 0){
         // the hint line under the photo while picking
         // (the scenario question block sits under the photo instead of the hint)
         const chipsH = reportExtraChips && !reportExtraChips.hidden ? reportExtraChips.offsetHeight + 8 : 0;
-        const hintH = reportSelectedId ? 0 : (reportScenarioOn ? reportScenario.offsetHeight + 20 : reportEmptyHint.offsetHeight + 16) + chipsH;
-        h = !reportSelectedId ? Math.min(fit, room - hintH)
+        const hintH = reportSelectedId && !reportScenarioOn ? 0 : (reportScenarioOn ? reportScenario.offsetHeight + 20 : reportEmptyHint.offsetHeight + 16) + chipsH;
+        h = !reportSelectedId || reportScenarioOn ? Math.max(Math.min(fit, reportScenarioOn ? 150 : PHOTO_COMPACT_MIN_PX), Math.min(fit, room - hintH))
           : compact && selDet ? Math.min(fit, PHOTO_COMPACT_MIN_PX)
           : compact ? Math.max(PHOTO_COMPACT_MIN_PX, Math.min(fit, room * A_STRIP_SHARE))
           : Math.min(fit, room * A_PEEK_SHARE);
@@ -4188,7 +4436,7 @@
     // page needs no scrolling
     // The same cap applies to a tapped (enlarged) photo, so no option card
     // ever ends up hidden below the buttons.
-    if (!chatMode && reportSelectedId){
+    if (!chatMode && reportSelectedId && !reportScenarioOn){
       // The page's NATURAL height (no stretching / centring, .report-measure)
       // against the room the panel will have at the TARGET height h — the
       // slot's height animates, so its current height is only used to
@@ -4229,7 +4477,7 @@
     // tools row + CHAT_LOG_MIN_PX — with large system text the screen scrolls
     // instead of the photo / chat log sliding under the footer
     const body = reportPhotoSlot.parentElement;
-    if (chatMode){
+    if (chatMode && !reportScenarioOn){
       const toolsH = reportPhotoTools && !reportPhotoTools.hidden ? reportPhotoTools.offsetHeight + 6 : 0;
       body.style.minHeight = `${Math.ceil(reportHeadingHeight() + h + toolsH + CHAT_LOG_MIN_PX)}px`;
     } else body.style.minHeight = '';
@@ -4355,16 +4603,143 @@
     }
     reportVoiceBtn?.classList.remove('is-listening');
   }
+  /* (11/27) Food homophones, the same for all groups: first the fixed table
+     (voice-match.js fixFoodWords: 殭屍 → 薑絲 …), then the PINYIN check on the
+     server (/api/food-words: same sound, tones ignored, zh=z ch=c sh=s
+     in=ing en=eng, against the food data loaded there + cooking / seasoning
+     words: 鄉間旗魚 → 香煎旗魚). Server slow or down -> the table's result only.
+     -> { text, changed, fixes: [{ from, to, method: 'table'|'pinyin' }] } */
+  const FOOD_WORDS_TIMEOUT_MS = 2500;
+  async function fixFoodText(text, opts = {}){
+    const raw = String(text || '');
+    const local = VOICE_MATCH && VOICE_MATCH.fixFoodWords ? VOICE_MATCH.fixFoodWords(raw, opts) : { text: raw, fixes: [] };
+    const fixes = (local.fixes || []).map(f => ({ from: f.from, to: f.to, method: 'table' }));
+    let out = local.text;
+    let pieces = null;
+    let pinyin = 'none'; // 'ok' | 'skipped' (server slow / down / busy) | 'none' (nothing to check)
+    if (/[\u3400-\u9fff]{2}/.test(out)){
+      pinyin = 'skipped';
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), FOOD_WORDS_TIMEOUT_MS);
+      try {
+        const res = await fetch(`${BACKEND_URL}/api/food-words`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(opts.split ? { text: out, split: true } : { text: out }), signal: ctrl.signal
+        });
+        const data = res.ok ? await res.json() : null;
+        if (data && typeof data.text === 'string' && !data.error) pinyin = 'ok';
+        // a replacement keeps the length (same number of syllables); anything else is ignored
+        let textOk = !!(data && typeof data.text === 'string' && data.text.length === out.length);
+        if (textOk && Array.isArray(data.fixes) && data.fixes.length){
+          const ok = data.fixes.filter(f => f && typeof f.from === 'string' && typeof f.to === 'string' && f.from.length >= 2 && f.from.length === f.to.length);
+          if (ok.length === data.fixes.length){
+            out = data.text;
+            ok.forEach(f => fixes.push({ from: f.from, to: f.to, method: 'pinyin' }));
+          } else textOk = false;
+        }
+        // (round 2) split: the server's pieces, each read by the longest
+        // dictionary match; only if they are really pieces of this text
+        if (opts.split && textOk && pinyin === 'ok') pieces = cleanSplitPieces(data.pieces, out);
+      } catch (err){ /* offline / slow: the table's result stands */ }
+      finally { clearTimeout(timer); }
+    }
+    return { text: out, changed: out !== raw, fixes, pinyin, ...(opts.split ? { pieces } : {}) };
+  }
+  // the server's split, checked: every piece / food / cooking word is text
+  // that is really in the (fixed) sentence; anything odd -> null (local split)
+  function cleanSplitPieces(list, text){
+    if (!Array.isArray(list) || !list.length || list.length > MAX_SPLIT_FOODS) return null;
+    const str = (v, max) => typeof v === 'string' && v.trim() && v.length <= max && text.includes(v.trim());
+    const out = [];
+    for (const p of list){
+      if (!p || !str(p.piece, 500) || !Array.isArray(p.foods) || !p.foods.length || p.foods.length > MAX_SPLIT_FOODS) return null;
+      const foods = [];
+      for (const f of p.foods){
+        if (!f || !str(f.name, 500)) return null;
+        const cooking = f.cooking == null ? null : (str(f.cooking, 10) ? f.cooking.trim() : undefined);
+        if (cooking === undefined) return null;
+        foods.push({ name: f.name.trim(), cooking });
+      }
+      const unmatched = Array.isArray(p.unmatched) ? p.unmatched.filter(u => str(u, 500)).map(u => u.trim()).slice(0, 10) : [];
+      out.push({ piece: p.piece.trim(), foods, split: foods.length > 1, unmatched, ...(p.capped === true ? { capped: true } : {}) });
+    }
+    // (review) one text is at most MAX_SPLIT_FOODS foods (the server caps it too)
+    if (out.reduce((n, p) => n + p.foods.length, 0) > MAX_SPLIT_FOODS) return null;
+    return out;
+  }
+  /* (teacher 11/27 round 2) Group A rename + scenario food box: a typed text
+     -> foods, in this order: ① homophones (table, then pinyin on the server),
+     ② split at connectors / position words, ③ each piece split by the
+     longest match against the food data (on the server, where the data is
+     loaded — 炒玉米青豆紅蘿蔔 -> 玉米 / 青豆 / 紅蘿蔔, cooking 炒). Server slow /
+     down -> ① table only and ② here (no ③).
+     -> fixFoodText's result + foods: [{ name, cooking }], pieces, dictionary (③ ran) */
+  const MAX_SPLIT_FOODS = 10;   // (review) foods from one typed text
+  const MAX_MEAL_DISHES = 40;   // (review) photo + added dishes (records.js takes ≤ 60)
+  // opts.renaming: the first food replaces a name (it is not one more dish)
+  async function prepareFoodInput(text, opts = {}){
+    const food = await fixFoodText(String(text || '').slice(0, 80), { foodInput: true, split: true });
+    let pieces = food.pieces;
+    const dictionary = !!pieces;
+    if (!pieces) pieces = FIELD_DEFAULTS.splitFoods(food.text).map(piece => ({ piece, foods: [{ name: piece, cooking: null }], split: false, unmatched: [] }));
+    if (!pieces.length) pieces = [{ piece: food.text, foods: [{ name: food.text, cooking: null }], split: false, unmatched: [] }];
+    // (review) too many foods for one text, or for the meal: fewer pieces —
+    // first the dictionary split is undone, then the text is one food
+    const room = Math.max(1, MAX_MEAL_DISHES - currentDetections.length - extraDets().length + (opts.renaming ? 1 : 0));
+    const limit = Math.min(MAX_SPLIT_FOODS, room);
+    if (pieces.reduce((n, p) => n + p.foods.length, 0) > limit) pieces = pieces.map(p => ({ ...p, foods: [{ name: p.piece, cooking: null }], split: false, unmatched: [], capped: true }));
+    if (pieces.length > limit) pieces = [{ piece: food.text, foods: [{ name: food.text, cooking: null }], split: false, unmatched: [], capped: true }];
+    return { ...food, pieces, dictionary, foods: pieces.flatMap(p => p.foods) };
+  }
+  /* Events of one prepared text (system, not counted): homophone_corrected /
+     homophone_check_skipped as before, (round 2) food_split when it became 2+
+     foods, food_split_unmatched for each piece with a part that matched nothing
+     (that piece was kept as typed). */
+  function logFoodPrep(prep, typed, input, o = {}){
+    logFoodWordFixes(prep.fixes, input, o);
+    logFoodWordSkip(prep, input, o);
+    const base = { actor: 'system', target: o.target == null ? null : o.target, attemptId: o.attemptId || null, source: o.source || null };
+    if (prep.foods.length > 1) logEvent('food_split', { ...base, field: 'text', before: typed, after: prep.foods.map(f => f.name).join('、'), detail: {
+      text: typed, ...(prep.text !== typed ? { fixedText: prep.text } : {}),
+      foods: prep.foods.map(f => ({ name: f.name, ...(f.cooking ? { cooking: f.cooking } : {}) })),
+      by: prep.pieces.length > 1 && prep.pieces.some(p => p.split) ? 'both' : prep.pieces.length > 1 ? 'separator' : 'dictionary',
+      dictionary: prep.dictionary, ...(prep.pieces.some(p => p.capped) ? { capped: true } : {}), input } });
+    prep.pieces.filter(p => p.unmatched.length).forEach(p => logEvent('food_split_unmatched', { ...base, field: 'text', before: typed, after: p.piece, status: 'failed', detail: {
+      text: typed, ...(prep.text !== typed ? { fixedText: prep.text } : {}), piece: p.piece, unmatched: p.unmatched, input } }));
+  }
+  // one system event per replacement (not counted in userActionCount)
+  // (review) when the pinyin check could not run (server slow / down / too many
+  // requests) the data says so: a system event, not counted
+  function logFoodWordSkip(food, input, o = {}){
+    if (food && food.pinyin === 'skipped') logEvent('homophone_check_skipped', {
+      actor: 'system', target: o.target == null ? null : o.target, attemptId: o.attemptId || null, source: o.source || null,
+      status: 'failed', detail: { input }
+    });
+  }
+  function logFoodWordFixes(fixes, input, o = {}){
+    (fixes || []).forEach(f => logEvent('homophone_corrected', {
+      actor: 'system', target: o.target == null ? null : o.target, field: 'text',
+      before: f.from, after: f.to, attemptId: o.attemptId || null, source: o.source || null,
+      detail: { from: f.from, to: f.to, method: f.method, input }
+    }));
+  }
+
   // Only this page's field (「真的」 on the 烹調方式 page = 蒸), then a command:
   // 「換一組 / 其他」 = 其他 ↻, 「下一步 / 好了」 = 下一步, 「上一步」 = 上一步.
-  function applySpokenOptions(text){
-    const det = selectedReportDet();
+  async function applySpokenOptions(text){
+    let det = selectedReportDet();
     if (!det || det.loading) return;
+    const stepBefore = currentStepField(det);
+    // (11/17, 11/27) food homophones first (殭屍 → 薑絲, 鄉間 → 香煎), like every food text
+    const food = await fixFoodText(text);
+    // the user moved on while the server answered: this speech no longer applies
+    if (selectedReportDet() !== det || currentStepField(det) !== stepBefore || det.loading) return;
+    text = food.text;
+    logFoodWordFixes(food.fixes, 'voice', { target: dishNoOf(det), source: 'voice' });
+    logFoodWordSkip(food, 'voice', { target: dishNoOf(det), source: 'voice' });
     const category = det.category === 'beverage' ? 'beverage' : 'food';
     const field = currentStepField(det);
     let picked = null;
-    // (11/17) food homophones first (殭屍 → 薑絲), like every food text
-    if (VOICE_MATCH.fixFoodWords) text = VOICE_MATCH.fixFoodWords(text).text;
     const cmd = VOICE_MATCH.command(text);
     if (field === 'count'){
       // a command (下一步 / 換一組 / 上一步 …) is never read as a number
@@ -4455,6 +4830,7 @@
     renderReportPanel();
     const wasComplete = isDishComplete(det);
     const nameBefore = det.name;
+    const confidenceBefore = det.confidence;
     logEvent('edit_opened', { actor: 'user', target: dishNoOf(det), field: 'name', detail: { what: 'rename' } });
     // typed name only — no AI-suggested names (teacher 10/21)
     openCandidateDialog(det, [], () => {
@@ -4463,20 +4839,47 @@
     }, {
       allowCustom: true,
       loading: false,
+      // (round 2) ① homophones ② connectors / position words ③ longest dictionary match
+      prepare: text => prepareFoodInput(text, { renaming: true }),
       onConfirm(target, prevCategory, how){
-        if (currentMealMeta && target.name !== nameBefore) currentMealMeta.editLog.renameCount += 1;
-        if (target.name !== nameBefore) logEvent('dish_renamed', {
+        // (11/27) a whole sentence typed as the name (「醬燒肉塊上有薑絲下方有滷蛋」):
+        // the first food is this dish's name (set by the sheet), the others are
+        // added foods (like the scenario ones: chips under the photo, each can
+        // be opened / deleted)
+        const prep = how && how.inputType === 'typed' ? how.prep : null;
+        const foods = prep ? prep.foods : [];
+        const restFoods = foods.length > 1 ? foods.slice(1) : [];
+        const typed = how && how.typed;
+        const renamed = target.name !== nameBefore;
+        // one attempt for this rename and the foods it added
+        const renameAid = renamed || restFoods.length ? nextAttemptId() : null;
+        // (round 2) what happened to the typed text (system, not counted)
+        if (prep) logFoodPrep(prep, typed, 'rename', { target: dishNoOf(target), attemptId: renameAid, source: 'typed' });
+        if (how && how.unchanged) return;
+        // the sentence as typed (CSV inputText) when the name is not exactly it
+        // (fixed / split); a later plain rename clears it (an added food keeps
+        // the text it was typed as)
+        if (how && how.inputType === 'typed' && typed && target.onPhoto !== false){
+          target.inputText = splitNameConfidence(target.name || '').name !== typed ? typed : undefined;
+        }
+        if (currentMealMeta && renamed) currentMealMeta.editLog.renameCount += 1;
+        if (renamed) logEvent('dish_renamed', {
           actor: 'user', target: dishNoOf(target), field: 'name',
           before: splitNameConfidence(nameBefore || '').name, after: splitNameConfidence(target.name || '').name,
-          attemptId: nextAttemptId(),
+          attemptId: renameAid,
           detail: {
             inputType: (how && how.inputType) || 'picked', // typed a name / picked a candidate
+            ...(restFoods.length ? { splitInto: foods.length } : {}),
+            ...(prep && prep.changed ? { foodWordsFixed: true } : {}),
             ...(target.category !== prevCategory ? { categoryBefore: prevCategory, categoryAfter: target.category } : {})
           }
         });
-        if (target.name !== nameBefore && !target.count) target.countable = false; // re-learned from the next calculation
+        if (renamed && !target.count) target.countable = false; // re-learned from the next calculation
         // a new name may mean another food type (蘋果 → 炒飯): its fields follow
-        if (target.name !== nameBefore) retypeAfterRename(target, { oldName: splitNameConfidence(nameBefore || '').name });
+        if (renamed) retypeAfterRename(target, { oldName: splitNameConfidence(nameBefore || '').name });
+        // (round 2) 「炒玉米青豆」: 炒 is the cooking of 玉米 (this dish) too —
+        // also when 玉米 was already its name (review)
+        if (foods[0] && foods[0].cooking) applySplitCooking(target, foods[0].cooking, dishNoOf(target));
         // a category switch (food <-> beverage) swaps the cooking options;
         // drop a cooking method the new list doesn't have
         if (target.category !== prevCategory && target.detail && target.detail.cookingMethod){
@@ -4492,6 +4895,19 @@
         else {
           Calorie.forget(target.id); // lost its cooking method: the old figure no longer applies
           markExtraIncomplete(target); // (an added food: 資料不足，未估算)
+        }
+        if (restFoods.length){
+          const added = restFoods.map(f => addReportExtraFood(f.name, {
+            // (review) the name kept as it was: no dish_renamed, but the added foods still share one attempt
+            source: 'rename-split', typed, attemptId: renameAid, nameKept: !renamed,
+            splitFromDish: target.id, splitFromNo: dishNoOf(target), splitCount: foods.length,
+            foodWordsFixed: !!(prep && prep.changed), cooking: f.cooking
+          }).name);
+          renderReportExtraChips();
+          updateReportDone();
+          // shown on screen: the chips under the photo (when this dish is closed) + this note
+          // (shown inline; a toast covered 上一步 / 下一步 on small screens)
+          setReportVoiceMsg(`已另外加入：${added.join('、')}（完成這道菜後會出現在照片下方，點開可刪除）`);
         }
       }
     });
@@ -4546,7 +4962,7 @@
     if (FIELD_DEFAULTS.alwaysCounted(foodType, category)){
       det.countable = true;
       det.countUnit = det.countUnit || '個';
-      if (!Number.isInteger(det.count)){
+      if (!Number.isInteger(det.count) && !chatMode){ // (12/11 review) the preset count is A-only
         det.count = FIELD_DEFAULTS.DEFAULT_COUNT;
         setFieldSource(det, 'count', 'default');
         presetCountNow = true;
@@ -4583,7 +4999,7 @@
     if (det.boxEl) det.boxEl.remove();
     if (currentMealMeta) currentMealMeta.editLog.deletedDishes.push({
       name: splitNameConfidence(det.name || '').name,
-      source: det.source === 'scenario' ? 'scenario' : det.addedByUser ? 'user' : 'ai',
+      source: det.source === 'scenario' || det.source === 'rename-split' ? det.source : det.addedByUser ? 'user' : 'ai',
       aiName: det.aiOriginal ? det.aiOriginal.name : null
     });
     Calorie.forget(det.id);
@@ -4664,7 +5080,7 @@
     else updateReportDone();
   }
 
-  /* done: every dish filled -> the scenario questions (11/01; 3 since 11/14) -> save
+  /* done: every dish filled -> the scenario questions (11/01; 2 since 11/27) -> save
      (with group) -> Diary */
   reportDoneBtn.addEventListener('click', () => {
     if (reportDoneBtn.disabled || isSavingMeal || reportScenarioOn) return;
@@ -4672,65 +5088,198 @@
     showReportScenario();
   });
 
-  /* Group A scenario page: 「第 n / 3 題」, the question, 「有,回去修改」 and
-     「沒有,下一題」. 有 on questions 1–2 asks for a food to add (an onPhoto:false
-     dish, like a chat-added one, with its type's presets) and stays on the
-     question; 有 on question 3 goes back to the dishes, and the next 「完成」 asks that
-     question again (answered ones are not asked again). */
+  /* The scenario block (12/11: ALL groups, same block). 「第 n / 2 題」 and
+     the exact question.
+     Question 1 (asked at the START, before filling in / chatting): the user
+     taps a dish (its marker, or the list under the question) -> 「這道菜下面
+     有什麼？」 box (typed or 🎤) -> 送出 -> the foods, split like A's food box,
+     become dishes off the photo, each remembering the dish it is under
+     (underDish). 「都沒有」, or 「沒有了，下一步」 once something was added.
+     Question 2 (after 「完成」): 「有，補充食物」 -> the food box; 「沒有，完成」. */
+  const scenarioDishList = document.getElementById('scenarioDishList');
+  const scenarioListHint = document.getElementById('scenarioListHint');
+  const scenarioChips = document.getElementById('scenarioChips');
+  const reportScenarioInputLabel = document.getElementById('reportScenarioInputLabel');
+  const reportScenarioMic = document.getElementById('reportScenarioMic');
+  const scenarioBackBtn = document.getElementById('scenarioBackBtn');
+  var scenarioUnderDet = null; // question 1: the dish picked (var: read by refreshMarkerStates)
+  const circledNo = n => (n >= 1 && n <= 20 ? String.fromCharCode(0x245f + n) : `(${n})`);
+  function scenarioAddedNow(no){
+    const st = scenarioState();
+    return st ? st.added.filter(a => (no == null || a.no === no) && !a.deleted) : [];
+  }
   function showReportScenario(again){
     const st = scenarioState();
     if (!st || !reportScenario) return;
     const no = st.next;
     reportScenarioOn = true;
+    if (chatMode){ stopChatListening(); renderChatSuggestions([]); }
     reportEmptyHint.textContent = REPORT_EMPTY_HINT;
     reportScreenEl.classList.add('report-scenario-on');
     reportScenario.hidden = false;
     reportScenarioNoEl.textContent = `第 ${no} / ${SCENARIO_PROMPTS.length} 題`;
-    // questions 1–2 add a food; 3 goes back to the dishes
-    reportScenarioYes.textContent = no <= 2 ? '有，補充食物' : '有，回去修改';
-    // (11/14) the last question saves the meal
-    reportScenarioNone.textContent = no === SCENARIO_PROMPTS.length ? '沒有，完成' : '沒有，下一題';
     reportScenarioQ.textContent = SCENARIO_PROMPTS[no - 1];
-    reportScenarioInputRow.hidden = true;
-    reportScenarioInput.value = '';
-    // (still on the meal, with its current name; deleted ones are left out)
-    const added = st.added.filter(a => a.no === no && !a.deleted)
-      .map(a => { const d = reportExtraDets.find(x => x.id === a.dishId); return d ? splitNameConfidence(d.name || '').name : a.name; });
-    // the 「＋name」 chips under the photo already list them
-    reportScenarioAdded.hidden = !added.length || reportExtraDets.length > 0;
-    reportScenarioAdded.textContent = added.length ? `已補充:${added.join('、')}` : '';
+    const hadText = st.answers.some(a => a.no === no && a.answer === 'text');
+    if (scenarioBackBtn) scenarioBackBtn.hidden = no === 1;
+    closeScenarioChipEdit();
+    if (no === 1){
+      reportScenarioYes.hidden = true;
+      reportScenarioNone.textContent = scenarioAddedNow(1).length ? '沒有了，下一步' : '都沒有';
+    } else {
+      reportScenarioYes.hidden = false;
+      reportScenarioYes.textContent = '有，補充食物';
+      reportScenarioNone.textContent = hadText ? '完成' : '沒有，完成';
+    }
+    if (!again){
+      scenarioVoiceUsed = false;
+      scenarioUnderDet = null;
+      reportScenarioInputRow.hidden = true;
+      reportScenarioInput.value = '';
+      setScenarioMsg('');
+    }
+    renderScenarioInputLabel();
+    renderScenarioDishList();
+    renderScenarioChips();
     reportScenarioYes.disabled = reportScenarioNone.disabled = isSavingMeal;
-    if (!again) logScenarioShown(no);
+    // each question's prompt event once (a question shown again is the same question)
+    st.shown = st.shown || [];
+    if (!st.shown.includes(no)){ st.shown.push(no); logScenarioShown(no); }
     renderReportExtraChips();
+    refreshMarkerStates();
     sizeReportPhotoSlot();
   }
-  /* 「＋香蕉」 chips under the photo for the foods added through questions
-     1–2: a tap opens that dish's pages (edit / delete, 數量 too). During the
-     questions it leaves them like 「有，回去修改」 does (no answer recorded);
-     the next 「完成」 goes on with the same question. */
+  function setScenarioMsg(text){
+    if (!reportScenarioAdded) return;
+    reportScenarioAdded.textContent = text || '';
+    reportScenarioAdded.hidden = !text;
+  }
+  function renderScenarioInputLabel(){
+    const st = scenarioState();
+    if (!reportScenarioInputLabel || !st) return;
+    if (st.next === 1 && scenarioUnderDet){
+      const no = dishNoOf(scenarioUnderDet);
+      reportScenarioInputLabel.textContent = `${circledNo(no)} ${splitNameConfidence(scenarioUnderDet.name || '').name}：這道菜下面有什麼？`;
+      reportScenarioInput.placeholder = '這道菜下面有什麼？';
+      reportScenarioInput.setAttribute('aria-label', '這道菜下面有什麼？');
+    } else {
+      reportScenarioInputLabel.textContent = '';
+      reportScenarioInput.placeholder = '請輸入要補充的食物';
+      reportScenarioInput.setAttribute('aria-label', '請輸入要補充的食物');
+    }
+    reportScenarioInputLabel.hidden = !reportScenarioInputLabel.textContent;
+  }
+  // question 1: the photo's dishes as buttons (「① 醬燒肉塊」), same as tapping the marker
+  function renderScenarioDishList(){
+    if (!scenarioDishList) return;
+    const st = scenarioState();
+    scenarioDishList.textContent = '';
+    // question 1: the photo's dishes; question 2 (12/11): every dish, to go back and change it
+    const list = !st ? [] : st.next === 1 ? currentDetections.filter(d => !d.loading) : currentDetections.concat(extraDets()).filter(d => !d.loading);
+    list.forEach(det => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'scenario-dish-btn';
+      b.dataset.id = det.id;
+      b.classList.toggle('is-active', det === scenarioUnderDet);
+      b.setAttribute('aria-pressed', String(det === scenarioUnderDet));
+      b.textContent = `${det.onPhoto === false ? `＋${dishNoOf(det)}.` : circledNo(dishNoOf(det))} ${splitNameConfidence(det.name || '').name}`;
+      scenarioDishList.appendChild(b);
+    });
+    scenarioDishList.hidden = !list.length;
+    if (scenarioListHint){
+      scenarioListHint.textContent = !list.length ? '' : st.next === 1 ? '也可以點下面的菜名：' : '要修改哪一道菜？點照片上或下面的菜名：';
+      scenarioListHint.hidden = !list.length;
+    }
+  }
+  // the foods added so far: 「＋薑絲（在 ① 醬燒肉塊下面）」
+  function scenarioChipText(a){
+    const all = currentDetections.concat(extraDets());
+    const d = all.find(x => x.id === a.dishId);
+    const name = d ? splitNameConfidence(d.name || '').name : a.name;
+    let where = '';
+    if (a.underDishId){
+      const u = currentDetections.find(x => x.id === a.underDishId);
+      where = u ? `（在 ${circledNo(dishNoOf(u))} ${splitNameConfidence(u.name || '').name}下面）` : `（在 ${a.underDishName || '已刪除的菜'}下面）`;
+    }
+    return `＋${name}${d ? gramsText(d) : ''}${where}`;
+  }
+  function renderScenarioChips(){
+    if (!scenarioChips) return;
+    const st = scenarioState();
+    scenarioChips.textContent = '';
+    // question 1: its own foods; question 2: every food added (12/11 stage 2)
+    const list = st ? scenarioAddedNow(st.next === 1 ? 1 : null) : [];
+    list.forEach(a => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'scenario-chip';
+      chip.dataset.id = a.dishId;
+      chip.textContent = scenarioChipText(a);
+      scenarioChips.appendChild(chip);
+    });
+    scenarioChips.hidden = !list.length;
+  }
+  function onScenarioDishTap(det, via){
+    const st = scenarioState();
+    if (!st || !det || isSavingMeal || scenarioFoodBusy || scenarioTapTooSoon()) return;
+    if (st.next !== 1){ scenarioEditDish(det, via); return; }
+    if (scenarioUnderDet !== det){
+      scenarioUnderDet = det;
+      // (12/11) recorded + counted 1 (tapping a dish)
+      logEvent('scenario_under_dish_selected', { actor: 'user', target: dishNoOf(det), detail: { no: 1, via } });
+      reportScenarioInput.value = '';
+      scenarioVoiceUsed = false;
+    }
+    reportScenarioInputRow.hidden = false;
+    setScenarioMsg('');
+    renderScenarioInputLabel();
+    renderScenarioDishList();
+    refreshMarkerStates();
+    sizeReportPhotoSlot();
+    reportScenarioInput.focus();
+  }
+  scenarioDishList?.addEventListener('click', e => {
+    const b = e.target.closest('.scenario-dish-btn');
+    const det = b && currentDetections.concat(extraDets()).find(d => d.id === b.dataset.id);
+    if (det) onScenarioDishTap(det, 'list');
+  });
+  /* 「＋香蕉」 chips under the photo for the foods added off the photo. A: a
+     tap opens that dish's pages (edit / delete, 數量 too); B/C (12/11): the
+     chat's dish list — a tap selects it, like its marker. During question 2
+     (A) it leaves the question (no answer recorded); the next 「完成」 goes on
+     with the same question. */
   function renderReportExtraChips(){
     if (!reportExtraChips) return;
-    const show = reportActive && !chatMode && reportExtraDets.length > 0 && !reportSelectedId;
+    const list = reportActive ? extraDets() : [];
+    const show = reportActive && list.length > 0 && !reportScenarioOn && (chatMode || !reportSelectedId);
     reportExtraChips.hidden = !show;
     reportExtraChips.textContent = '';
     if (!show) return;
-    reportExtraDets.forEach(det => {
+    list.forEach(det => {
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'report-extra-chip';
-      chip.classList.toggle('is-done', isDishReviewed(det));
+      const done = chatMode ? !!det.chatDescribed : isDishReviewed(det);
+      chip.classList.toggle('is-done', done);
+      chip.classList.toggle('is-active', chatMode && det.id === reportSelectedId);
       chip.dataset.id = det.id;
-      chip.textContent = `＋${splitNameConfidence(det.name || '').name}${gramsText(det)}`;
-      // same states as the photo markers: hollow = not finished (a field may
-      // still be empty → 資料不足，未估算), green + ✓ = 完成這道菜
-      chip.setAttribute('aria-label', `補充的菜:${splitNameConfidence(det.name || '').name}(${isDishReviewed(det) ? '已完成' : '還沒填完'},點一下修改)`);
+      chip.textContent = `${chatMode ? `${dishNoOf(det)}. ` : '＋'}${splitNameConfidence(det.name || '').name}${gramsText(det)}`;
+      // same states as the photo markers: hollow = not finished, green + ✓ = 完成這道菜 (A) / described (B/C)
+      chip.setAttribute('aria-label', `補充的菜:${splitNameConfidence(det.name || '').name}(${done ? '已完成' : '還沒填完'},點一下${chatMode ? '選取' : '修改'})`);
       reportExtraChips.appendChild(chip);
     });
   }
   reportExtraChips?.addEventListener('click', e => {
     const chip = e.target.closest('.report-extra-chip');
-    const det = chip && reportExtraDets.find(d => d.id === chip.dataset.id);
-    if (!det || isSavingMeal) return;
+    const det = chip && extraDets().find(d => d.id === chip.dataset.id);
+    // (review) not while a typed food is being checked (it would be dropped)
+    if (!det || isSavingMeal || scenarioFoodBusy) return;
+    if (chatMode){
+      if (chatBusy) return;
+      toggleChatDish(det, 'extra-chip');
+      renderReportExtraChips();
+      return;
+    }
     if (reportScenarioOn){
       hideReportScenario();
       reportEmptyHint.textContent = '修改完請再按下方的「完成」';
@@ -4740,99 +5289,368 @@
   });
   function hideReportScenario(){
     reportScenarioOn = false;
+    scenarioUnderDet = null;
+    stopScenarioListening();
     reportScreenEl.classList.remove('report-scenario-on');
     if (reportScenario) reportScenario.hidden = true;
     renderReportExtraChips();
-    if (reportActive) sizeReportPhotoSlot();
+    if (reportActive){ refreshMarkerStates(); sizeReportPhotoSlot(); }
+  }
+  /* (12/11) question 2: go back and change any dish (marker or list).
+     A: that dish's pages open; closing it (完成這道菜 / delete) comes back to
+     question 2. B/C: the dish is selected in the chat — 「完成」 asks
+     question 2 again. Recorded (scenario_edit_dish_opened), not counted:
+     the tap itself is the counted item_selected, as anywhere else. */
+  var scenarioReturnTo2 = false;
+  function scenarioEditDish(det, via){
+    const st = scenarioState();
+    logUserAction('scenario_edit_dish_opened', { target: dishNoOf(det), detail: { no: st ? st.next : null, via } });
+    hideReportScenario();
+    if (chatMode){
+      if (reportSelectedId !== det.id) toggleChatDish(det, 'scenario');
+      else updateChatSelection();
+      renderReportExtraChips();
+      requestAnimationFrame(sizeChatInput);
+      return;
+    }
+    scenarioReturnTo2 = true;
+    // (方案①) an added food opened here gets every page (烹調, 調味 …), like any dish
+    if (det.onPhoto === false && det.source === 'scenario') det.allSteps = true;
+    logReportSelect(det, 'user', 'scenario');
+    selectReportDish(det.id);
+  }
+  // 上一步 on question 2: A -> the last dish's last page; B/C -> the chat
+  scenarioBackBtn?.addEventListener('click', () => {
+    const st = scenarioState();
+    if (!st || st.next === 1 || isSavingMeal || scenarioFoodBusy || scenarioTapTooSoon()) return;
+    if (chatMode){
+      logUserAction('scenario_back', { detail: { no: st.next, to: 'chat' } }); // recorded, not counted (like step_back)
+      hideReportScenario();
+      requestAnimationFrame(sizeChatInput);
+      return;
+    }
+    const all = requiredReportDets().filter(d => !d.loading);
+    const last = all[all.length - 1];
+    logUserAction('scenario_back', { target: last ? dishNoOf(last) : null, detail: { no: st.next, to: last ? 'dish' : 'dishes' } });
+    hideReportScenario();
+    if (!last){ updateReportDone(); return; }
+    scenarioReturnTo2 = true;
+    logEvent('edit_opened', { actor: 'system', target: dishNoOf(last), detail: { what: 'fields' } });
+    selectReportDish(last.id);
+    const steps = reportSteps(last);
+    last.step = steps[steps.length - 1];
+    renderReportStep(last);
+    sizeReportPhotoSlot();
+  });
+  /* the added-food chips (both questions): a tap opens 修改 (the name, grams
+     too: 「薑絲5克」) / 刪除 / 取消 */
+  const scenarioChipEdit = document.getElementById('scenarioChipEdit');
+  const scenarioChipInput = document.getElementById('scenarioChipInput');
+  var scenarioChipDet = null;
+  function closeScenarioChipEdit(){
+    scenarioChipDet = null;
+    if (scenarioChipEdit) scenarioChipEdit.hidden = true;
+    if (scenarioChips) scenarioChips.querySelectorAll('.scenario-chip').forEach(c => c.classList.remove('is-active'));
+  }
+  scenarioChips?.addEventListener('click', e => {
+    const chip = e.target.closest('.scenario-chip');
+    const det = chip && extraDets().find(d => d.id === chip.dataset.id);
+    if (!det || isSavingMeal || scenarioFoodBusy) return;
+    if (scenarioChipDet === det){ closeScenarioChipEdit(); sizeReportPhotoSlot(); return; }
+    closeScenarioChipEdit();
+    scenarioChipDet = det;
+    chip.classList.add('is-active');
+    logUserAction('scenario_food_opened', { target: dishNoOf(det), detail: { no: det.scenarioNo || null } }); // recorded, not counted
+    const g = Number.isInteger((det.detail || {}).portionGrams) ? `${det.detail.portionGrams}克` : '';
+    scenarioChipInput.value = `${splitNameConfidence(det.name || '').name}${g}`;
+    scenarioChipEdit.hidden = false;
+    sizeReportPhotoSlot();
+    scenarioChipInput.focus();
+  });
+  document.getElementById('scenarioChipCancel')?.addEventListener('click', () => {
+    if (scenarioChipDet) logUserAction('cancel', { target: dishNoOf(scenarioChipDet), detail: { what: 'scenario-food' } });
+    closeScenarioChipEdit();
+    sizeReportPhotoSlot();
+  });
+  // calories of an added food after its name / grams changed
+  function recalcExtraFood(det, wasComplete){
+    if (chatMode){
+      if (det.countable && !det.countConfirmed) Calorie.markNeedsCount(det.id, det.countUnit);
+      else if ((det.detail || {}).size || Number.isInteger((det.detail || {}).portionGrams)) notifyDishDetailComplete(det, det.kcalStarted ? 'changed' : 'completed');
+      det.kcalStarted = true;
+      renderChatTotal();
+      return;
+    }
+    if (isDishComplete(det)) notifyDishDetailComplete(det, wasComplete ? 'changed' : 'completed');
+    else { Calorie.forget(det.id); markExtraIncomplete(det); }
+    updateReportDone();
+  }
+  function saveScenarioChip(){
+    const det = scenarioChipDet;
+    const typed = scenarioChipInput.value.trim().slice(0, 30);
+    if (!det || !typed || isSavingMeal || scenarioFoodBusy) return;
+    const parsed = FIELD_DEFAULTS.parseGrams(typed);
+    const name = (parsed.name || '').trim().slice(0, 30);
+    const oldName = splitNameConfidence(det.name || '').name;
+    const oldGrams = Number.isInteger((det.detail || {}).portionGrams) ? det.detail.portionGrams : null;
+    // (review) the box starts with the grams in it: no amount left = the grams removed
+    const grams = Number.isInteger(parsed.grams) ? parsed.grams : null;
+    if (!name || (name === oldName && grams === oldGrams)){ closeScenarioChipEdit(); sizeReportPhotoSlot(); return; }
+    const wasComplete = isDishComplete(det);
+    logEvent('scenario_food_edited', { actor: 'user', target: dishNoOf(det), field: 'name', before: oldName, after: name, attemptId: nextAttemptId(),
+      detail: { no: det.scenarioNo || null, inputType: 'typed', ...(grams !== oldGrams ? { portionGramsBefore: oldGrams, portionGramsAfter: grams } : {}) } });
+    if (name !== oldName){
+      det.name = name;
+      if (currentMealMeta) currentMealMeta.editLog.renameCount += 1;
+      if (!det.count) det.countable = false; // re-learned from the next calculation
+      retypeAfterRename(det, { oldName });
+    }
+    if (grams !== oldGrams){
+      det.detail = { ...(det.detail || {}), portionGrams: grams };
+      if (grams === null){ delete det.detail.portionGrams; if (det.fieldSource) delete det.fieldSource.portionGrams; }
+      else setFieldSource(det, 'portionGrams', 'user');
+    }
+    if (typed !== name) det.inputText = typed;
+    closeScenarioChipEdit();
+    recalcExtraFood(det, wasComplete);
+    setScenarioMsg(`已修改：${oldName} → ${name}${gramsText(det)}`);
+    showReportScenario(true);
+  }
+  document.getElementById('scenarioChipSave')?.addEventListener('click', saveScenarioChip);
+  scenarioChipInput?.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing){ e.preventDefault(); saveScenarioChip(); } });
+  document.getElementById('scenarioChipDelete')?.addEventListener('click', () => {
+    const det = scenarioChipDet;
+    if (!det || isSavingMeal || scenarioFoodBusy) return;
+    const name = splitNameConfidence(det.name || '').name;
+    logEvent('scenario_food_deleted', { actor: 'user', target: dishNoOf(det), before: name, after: null, attemptId: nextAttemptId(), detail: { no: det.scenarioNo || null } });
+    if (chatMode) chatExtraDets = chatExtraDets.filter(d => d !== det);
+    else reportExtraDets = reportExtraDets.filter(d => d !== det);
+    (scenarioState() || { added: [] }).added.forEach(a => { if (a.dishId === det.id) a.deleted = true; });
+    if (currentMealMeta) currentMealMeta.editLog.deletedDishes.push({ name, source: det.source || 'scenario', aiName: null });
+    Calorie.forget(det.id);
+    if (reportSelectedId === det.id){ reportSelectedId = null; if (chatMode) updateChatSelection(); }
+    closeScenarioChipEdit();
+    setScenarioMsg(`已刪除：${name}`);
+    showReportScenario(true);
+    if (chatMode) renderChatTotal(); else updateReportDone();
+  });
+  // question 1 answered: A picks dishes, B/C start the chat
+  function endScenarioQ1(){
+    hideReportScenario();
+    if (chatMode){
+      postChatOpening();
+      requestAnimationFrame(sizeChatInput);
+    } else updateReportDone();
   }
   reportScenarioNone?.addEventListener('click', () => {
     const st = scenarioState();
-    if (!st || isSavingMeal || scenarioTapTooSoon()) return;
-    // a food was already added on this question: still a 'text' answer (as in B/C)
-    const hadText = st.answers.some(a => a.no === st.next && a.answer === 'text');
-    recordScenarioAnswer(st.next, hadText ? 'text' : 'none', hadText ? { closedBy: 'button' } : null, 'button');
+    if (!st || isSavingMeal || scenarioFoodBusy || scenarioTapTooSoon()) return;
+    // a food was already added on this question: still a 'text' answer (as in B/C);
+    // (review) a food added on question 1 and then deleted again: 'none', as the button says
+    const hadText = st.answers.some(a => a.no === st.next && a.answer === 'text') && (st.next !== 1 || scenarioAddedNow(1).length > 0);
+    const no = st.next;
+    recordScenarioAnswer(no, hadText ? 'text' : 'none', hadText ? { closedBy: 'button' } : null, 'button');
     st.next += 1;
-    if (st.next > SCENARIO_PROMPTS.length) finishReportMeal();
+    if (no === 1){ endScenarioQ1(); return; }
+    if (st.next > SCENARIO_PROMPTS.length){ if (chatMode) finishChatMeal(); else finishReportMeal(); }
     else showReportScenario();
   });
   reportScenarioYes?.addEventListener('click', () => {
     const st = scenarioState();
     if (!st || isSavingMeal || scenarioTapTooSoon()) return;
-    if (st.next <= 2){
-      // questions 1–2: type the food to add (not an answer until it is sent)
-      logUserAction('scenario_input_opened', { detail: { no: st.next } }); // (11/13) recorded, not counted
-      reportScenarioInputRow.hidden = false;
-      reportScenarioInput.focus();
-      sizeReportPhotoSlot();
-      return;
-    }
-    // question 3: back to the dishes (seasonings / cooking); asked again after 「完成」
-    recordScenarioAnswer(st.next, 'edit', null, 'button');
-    hideReportScenario();
-    // the hint under the photo (a toast would cover the 完成 button)
-    reportEmptyHint.textContent = '修改完請再按下方的「完成」';
-    updateReportDone();
+    // question 2: type the food to add (not an answer until it is sent)
+    logUserAction('scenario_input_opened', { detail: { no: st.next } }); // (11/13) recorded, not counted
+    reportScenarioInputRow.hidden = false;
+    renderScenarioInputLabel();
+    reportScenarioInput.focus();
+    sizeReportPhotoSlot();
   });
-  function submitScenarioFood(){
+  // 🎤 for the food box: fills it, the user sends (like the chat's mic)
+  var scenarioRecognition = null;
+  var scenarioVoiceUsed = false;
+  function stopScenarioListening(){
+    if (scenarioRecognition){ try { scenarioRecognition.abort(); } catch (err){ /* ended */ } }
+    scenarioRecognition = null;
+    reportScenarioMic?.classList.remove('is-listening');
+  }
+  reportScenarioMic?.addEventListener('click', () => {
+    if (scenarioRecognition){ logVoice('voice_stopped', 'scenario', { actor: 'user' }); stopScenarioListening(); return; }
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor){ logVoice('voice_failed', 'scenario', { reason: 'unsupported' }); setScenarioMsg('這個瀏覽器不支援語音輸入，請直接打字'); return; }
+    const rec = new Ctor();
+    rec.lang = 'zh-TW';
+    rec.interimResults = true;
+    rec.continuous = false;
+    const base = reportScenarioInput.value ? `${reportScenarioInput.value.trim()} ` : '';
+    rec.onresult = ev => {
+      let text = '';
+      for (let i = 0; i < ev.results.length; i++) text += ev.results[i][0].transcript;
+      reportScenarioInput.value = (base + text).slice(0, 30);
+      scenarioVoiceUsed = true;
+    };
+    rec.onerror = ev => {
+      logVoice('voice_failed', 'scenario', { reason: ev.error || 'unknown', task: rec.task });
+      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') setScenarioMsg('沒有麥克風權限，請直接打字');
+      else if (ev.error !== 'aborted' && ev.error !== 'no-speech') setScenarioMsg('語音辨識失敗，請再試一次或直接打字');
+    };
+    rec.onend = () => {
+      if (!rec.loggedEnd){ rec.loggedEnd = true; logVoice('voice_ended', 'scenario', { chars: reportScenarioInput.value.length, task: rec.task }); }
+      if (scenarioRecognition === rec) stopScenarioListening();
+      reportScenarioInput.focus();
+    };
+    try {
+      rec.start();
+      rec.task = currentTask;
+      logVoice('voice_started', 'scenario', { actor: 'user' });
+      scenarioRecognition = rec;
+      reportScenarioMic.classList.add('is-listening');
+    } catch (err){
+      logVoice('voice_failed', 'scenario', { reason: 'start-failed' });
+      setScenarioMsg('語音無法啟動，請直接打字');
+    }
+  });
+  /* One added food, off the photo (A): a scenario answer, or (11/27) the
+     other foods of a rename typed as a whole sentence. Same rules for both:
+     food type guessed from the name, presets, grams, fruit count, a system
+     dish_added, calories. -> the new det */
+  function addReportExtraFood(piece, o){
+    const parsed = FIELD_DEFAULTS.parseGrams(piece);
+    const name = parsed.name.slice(0, 30);
+    const grams = parsed.grams;
+    const list = extraDets(); // (12/11) B/C: question 1 / 2 foods join the chat's dishes
+    const det = {
+      id: `scn${Date.now()}_${list.length}`,
+      name, confidence: null, category: 'food',
+      detail: {}, notes: [], onPhoto: false, source: o.source,
+      ...(o.scenarioNo ? { scenarioNo: o.scenarioNo } : {}),
+      // (12/11) question 1: the dish this food is under (its number then + id)
+      ...(o.underDet ? { underDish: dishNoOf(o.underDet), underDishId: o.underDet.id, underDishName: splitNameConfidence(o.underDet.name || '').name } : {}),
+      ...(o.splitFromDish ? { splitFromDish: o.splitFromDish, splitFromNo: o.splitFromNo } : {}),
+      ...(name !== o.typed ? { inputText: o.typed } : {}) // the whole text as typed
+    };
+    det.foodType = FIELD_DEFAULTS.guessFoodType(name, 'food');
+    if (chatMode) det.aiOriginal = { name, confidence: null };
+    list.push(det);
+    const target = currentDetections.length + list.length;
+    applyFieldDefaults(det, target, o.source === 'scenario' ? 'scenario' : 'rename-split');
+    if (Number.isInteger(grams)){
+      det.detail = { ...(det.detail || {}), portionGrams: grams };
+      setFieldSource(det, 'portionGrams', 'user');
+    }
+    // (round 2) a cooking word split off the text (「炒玉米青豆紅蘿蔔」): its
+    // cooking method is this food's preset (like a cooking word in a name)
+    applySplitCooking(det, o.cooking, target);
+    // fruit starts at DEFAULT_COUNT, as on Page 4 (待老師確認) — A only (B/C: the count the user says)
+    if (!chatMode && FIELD_DEFAULTS.alwaysCounted(det.foodType, det.category) && !Number.isInteger(det.count)){
+      det.count = FIELD_DEFAULTS.DEFAULT_COUNT;
+      setFieldSource(det, 'count', 'default');
+      logEvent('default_applied', { actor: 'system', target, detail: { foodType: det.foodType, fields: { count: det.count }, reason: 'default-count' } });
+    }
+    if (currentMealMeta) currentMealMeta.editLog.addedDishes.push({ name, source: o.source });
+    // the dish itself (system — the user's action is the answer / rename it came from)
+    logEvent('dish_added', { actor: 'system', target, after: name, attemptId: o.attemptId,
+      detail: { via: o.source === 'scenario' ? 'scenario' : 'rename-split', ...(o.scenarioNo ? { scenarioNo: o.scenarioNo } : {}),
+        ...(o.splitFromDish ? { renamedDish: o.splitFromNo } : {}), ...(o.nameKept ? { nameKept: true } : {}),
+        ...(Number.isInteger(grams) ? { portionGrams: grams } : {}), ...(o.foodWordsFixed ? { foodWordsFixed: true } : {}), ...(o.splitCount > 1 ? { splitFrom: o.splitCount } : {}),
+        ...(det.underDishId ? { underDish: det.underDish } : {}) } });
+    if (chatMode){
+      // B/C: like a dish added in the chat — a countable one waits for the
+      // count the user ate, otherwise the presets' size gives calories
+      if (det.countable && !det.countConfirmed) Calorie.markNeedsCount(det.id, det.countUnit);
+      else if (det.detail.size || Number.isInteger(det.detail.portionGrams)){ notifyDishDetailComplete(det, 'completed'); det.kcalStarted = true; }
+      renderChatTotal();
+      return { det, name, grams };
+    }
+    // calories from the presets, like any dish (a per-piece item may stay 待補數量)
+    if (isDishComplete(det)) notifyDishDetailComplete(det, 'completed');
+    // still missing a field: 資料不足，未估算 — nothing is guessed
+    else markExtraIncomplete(det);
+    return { det, name, grams };
+  }
+  /* (round 2) The cooking word in front of split foods (炒 of 炒玉米青豆紅蘿蔔)
+     -> each food's cooking method, as a preset (source 'default', like a
+     cooking word in a dish name); only where the type has 烹調方式 and the
+     user has not chosen one. default_applied reason 'split-cooking'. */
+  function applySplitCooking(det, word, target){
+    if (!word) return;
+    const method = FIELD_DEFAULTS.cookingFromName(word, det.category === 'beverage' ? 'beverage' : 'food');
+    if (!method || !dishFields(det).includes('cookingMethod')) return;
+    if (det.fieldSource && det.fieldSource.cookingMethod === 'user') return;
+    if (det.detail && det.detail.cookingMethod === method) return; // already that (no extra event)
+    if (!FOOD_COOKING_METHODS.some(m => m.value === method)) return;
+    det.detail = { ...(det.detail || {}), cookingMethod: method };
+    setFieldSource(det, 'cookingMethod', 'default');
+    logEvent('default_applied', { actor: 'system', target, detail: { foodType: det.foodType, fields: { cookingMethod: method }, reason: 'split-cooking', cookingWord: word } });
+  }
+  let scenarioFoodBusy = false;
+  async function submitScenarioFood(){
     const st = scenarioState();
     const typed = reportScenarioInput ? reportScenarioInput.value.trim().slice(0, 30) : '';
-    if (!st || !typed || isSavingMeal) return;
-    // (11/17) food homophones (殭屍 → 薑絲; this box holds food names, so 輕鬆 → 青蔥
-    // too) and a gram amount (「鴨肉180克」 -> 鴨肉 + portionGrams 180); the typed
-    // text is kept (inputText) when it was changed
-    const food = VOICE_MATCH && VOICE_MATCH.fixFoodWords ? VOICE_MATCH.fixFoodWords(typed, { foodInput: true }) : { text: typed, changed: false, fixes: [] };
-    // (11/17) several foods in one send (「薑絲5克以及青蔥」): one added food each,
-    // each with its own grams; homophones are fixed first. Still ONE answer and
-    // ONE attempt (the counting is unchanged); one system dish_added per food.
-    const pieces = FIELD_DEFAULTS.splitFoods(food.text);
-    const split = pieces.length > 1;
+    if (!st || !typed || isSavingMeal || scenarioFoodBusy) return;
     const no = st.next;
+    // (12/11) question 1: the food is under the dish picked (still on the photo)
+    const under = no === 1 ? scenarioUnderDet : null;
+    if (no === 1 && (!under || !currentDetections.includes(under))){ setScenarioMsg('請先點選照片中的菜'); return; }
+    const voiceUsed = scenarioVoiceUsed;
+    // (11/17) food homophones (殭屍 → 薑絲; this box holds food names, so 輕鬆 → 青蔥
+    // too), (11/27) then by pinyin on the server (鄉間 → 香煎), and a gram amount
+    // (「鴨肉180克」 -> 鴨肉 + portionGrams 180); the typed text is kept
+    // (inputText) when it was changed
+    scenarioFoodBusy = true;
+    stopScenarioListening();
+    const scenarioCtrls = [reportScenarioInput, document.getElementById('reportScenarioSubmit'), reportScenarioYes, reportScenarioNone, reportScenarioMic, scenarioBackBtn];
+    scenarioCtrls.forEach(el => { if (el) el.disabled = true; });
+    let food;
+    // (round 2) ① homophones ② connectors / position words ③ longest dictionary match
+    try { food = await prepareFoodInput(typed); }
+    finally {
+      scenarioFoodBusy = false;
+      scenarioCtrls.forEach(el => { if (el) el.disabled = isSavingMeal; });
+    }
+    // the question moved on / the meal was left while the server answered
+    if (scenarioState() !== st || st.next !== no || !reportScenarioOn || isSavingMeal) return;
+    if (under && !currentDetections.includes(under)) return;
+    // (11/17) several foods in one send (「薑絲5克以及青蔥」, 11/27 also 「…上有…下方有…」
+    // and 「炒玉米青豆紅蘿蔔」): one added food each, each with its own grams.
+    // Still ONE answer and ONE attempt (the counting is unchanged); one system dish_added per food.
+    const pieces = food.foods;
+    const split = pieces.length > 1;
     const aid = nextAttemptId();
+    logFoodPrep(food, typed, 'scenario', { attemptId: aid, source: voiceUsed ? 'voice' : 'typed' });
     const items = [];
-    pieces.forEach(piece => {
-      const parsed = FIELD_DEFAULTS.parseGrams(piece);
-      const name = parsed.name.slice(0, 30);
-      const grams = parsed.grams;
-      const det = {
-        id: `scn${Date.now()}_${reportExtraDets.length}`,
-        name, confidence: null, category: 'food',
-        detail: {}, notes: [], onPhoto: false, source: 'scenario', scenarioNo: no,
-        ...(name !== typed ? { inputText: typed } : {}) // the whole text as typed
-      };
-      det.foodType = FIELD_DEFAULTS.guessFoodType(name, 'food');
-      reportExtraDets.push(det);
-      const target = currentDetections.length + reportExtraDets.length;
-      applyFieldDefaults(det, target, 'scenario');
-      if (Number.isInteger(grams)){
-        det.detail = { ...(det.detail || {}), portionGrams: grams };
-        setFieldSource(det, 'portionGrams', 'user');
-      }
-      // fruit starts at DEFAULT_COUNT, as on Page 4 (待老師確認)
-      if (FIELD_DEFAULTS.alwaysCounted(det.foodType, det.category) && !Number.isInteger(det.count)){
-        det.count = FIELD_DEFAULTS.DEFAULT_COUNT;
-        setFieldSource(det, 'count', 'default');
-        logEvent('default_applied', { actor: 'system', target, detail: { foodType: det.foodType, fields: { count: det.count }, reason: 'default-count' } });
-      }
-      if (currentMealMeta) currentMealMeta.editLog.addedDishes.push({ name, source: 'scenario' });
-      // the dish itself (system — the user's action is the scenario_answered below)
-      logEvent('dish_added', { actor: 'system', target, after: name, attemptId: aid,
-        detail: { via: 'scenario', scenarioNo: no, ...(Number.isInteger(grams) ? { portionGrams: grams } : {}), ...(food.changed ? { foodWordsFixed: true } : {}), ...(split ? { splitFrom: pieces.length } : {}) } });
-      const extraInfo = { ...(name !== typed ? { text: typed } : {}), ...(food.changed ? { foodWordFixes: food.fixes } : {}), ...(Number.isInteger(grams) ? { portionGrams: grams } : {}) };
+    pieces.forEach(f => {
+      const { det, name, grams } = addReportExtraFood(f.name, { source: 'scenario', scenarioNo: no, typed, attemptId: aid, foodWordsFixed: food.changed, splitCount: pieces.length, cooking: f.cooking, underDet: under });
+      const extraInfo = { ...(under ? { underDish: det.underDish, underDishId: det.underDishId, underDishName: det.underDishName } : {}), ...(name !== typed ? { text: typed } : {}), ...(food.changed ? { foodWordFixes: food.fixes } : {}), ...(Number.isInteger(grams) ? { portionGrams: grams } : {}) };
       st.added.push({ no, name, dishId: det.id, ...extraInfo });
       items.push({ name, ...(Number.isInteger(grams) ? { portionGrams: grams } : {}) });
-      // calories from the presets, like any dish (a per-piece item may stay 待補數量)
-      if (isDishComplete(det)) notifyDishDetailComplete(det, 'completed');
-      // still missing a field: 資料不足，未估算 — nothing is guessed
-      else markExtraIncomplete(det);
     });
     // one answer for this send (input 'typed' = 2, as before)
     recordScenarioAnswer(no, 'text', {
       added: items.map(x => x.name).join('、'),
       ...(items.map(x => x.name).join('、') !== typed ? { text: typed } : {}),
       ...(food.changed ? { foodWordFixes: food.fixes } : {}),
-      ...(split ? { items } : items[0] && items[0].portionGrams ? { portionGrams: items[0].portionGrams } : {})
-    }, 'typed', aid);
+      ...(split ? { items } : items[0] && items[0].portionGrams ? { portionGrams: items[0].portionGrams } : {}),
+      ...(under ? { underDish: dishNoOf(under) } : {})
+    }, 'typed', aid, voiceUsed ? 'voice' : 'typed');
+    scenarioVoiceUsed = false;
+    reportScenarioInput.value = '';
+    if (no === 1){
+      // stays on question 1: tap another dish to add more, or 「沒有了，下一步」
+      setScenarioMsg(`已補上：${items.map(x => x.name).join('、')}`);
+      scenarioUnderDet = null;
+      reportScenarioInputRow.hidden = true;
+      showReportScenario(true);
+      if (chatMode) updateChatSelection();
+      else updateReportDone();
+      return;
+    }
+    // (12/11) the last question too stays on screen after a food is sent:
+    // check the chips, then 「完成」 (all groups; was: saved at once in A)
+    setScenarioMsg(`已補上：${items.map(x => x.name).join('、')}`);
+    reportScenarioInputRow.hidden = true;
     showReportScenario(true);
+    if (chatMode) renderReportExtraChips();
+    else updateReportDone();
   }
   document.getElementById('reportScenarioSubmit')?.addEventListener('click', submitScenarioFood);
   reportScenarioInput?.addEventListener('keydown', e => {
@@ -4947,9 +5765,18 @@
     });
     updateChatSelection();
     renderChatTotal();
+    if (!reportScenarioOn) postChatOpening();
+  }
+  // the chat's first message (12/11: after scenario question 1)
+  function postChatOpening(){
+    if (chatMessages.length) return;
     const n = currentDetections.length;
+    const extra = chatExtraDets.map(chatDishName);
+    // (12/11) foods added at question 1 are listed too (numbered after the photo's)
+    const added = extra.length ? `另外補充了${extra.join('、')}(在照片下方)。` : '';
     addChatMessage('assistant', n
-      ? `我已辨識到 ${n} 個食物項目(如上圖)。請點選你想描述的食物,然後告訴我你吃了多少、餐點的烹調方式或其他細節。`
+      ? `我已辨識到 ${n} 個食物項目(如上圖)。${added}請點選你想描述的食物,然後告訴我你吃了多少、餐點的烹調方式或其他細節。`
+      : added ? `${added}請點選你想描述的食物,然後告訴我你吃了多少、餐點的烹調方式或其他細節。`
       // (11/14) detection failed / timed out: not a problem with the photo
       : (currentMealMeta && currentMealMeta.aiDraftStatus === 'failed'
         ? '自動辨識暫時失敗，可以重新拍照，或點「+ 整餐/其他」告訴我你吃了什麼、吃了多少。'
@@ -5019,8 +5846,8 @@
   }
 
   /* selection: a marker, or "+ 整餐/其他"; tapping again deselects */
-  function toggleChatDish(det){
-    logEvent('item_selected', { actor: 'user', target: chatDishNo(det), detail: { via: 'marker', deselect: reportSelectedId === det.id } });
+  function toggleChatDish(det, via){
+    logEvent('item_selected', { actor: 'user', target: chatDishNo(det), detail: { via: via || 'marker', deselect: reportSelectedId === det.id } });
     chatMealSelected = false;
     selectReportDish(reportSelectedId === det.id ? null : det.id);
     updateChatSelection();
@@ -5046,11 +5873,12 @@
     img.className = 'chat-sel-thumb';
     img.alt = '';
     const label = document.createElement('span');
-    label.textContent = det ? `已選取:${chatDishNo(det)}. ${chatDishName(det)}(再點一次圓圈取消)`
+    label.textContent = det ? `已選取:${chatDishNo(det)}. ${chatDishName(det)}(再點一次${det.onPhoto === false ? '' : '圓圈'}取消)`
       : '已選取:整餐/其他(再點一次按鈕取消)';
     chatSelChip.append(img, label);
     if (det) ensureReportThumb(det).then(url => { if (url && img.isConnected) img.src = url; });
     else img.src = currentPhotoData || '';
+    img.hidden = !!det && det.onPhoto === false; // (review) no crop for a food added off the photo
   }
   // one line with the selected dish's current values (its applicable fields only)
   const CHAT_SIZE_WORDS = { XS: '特小份', S: '小份', M: '一般大小', L: '大份', XL: '特大份' };
@@ -5215,7 +6043,9 @@
       countUnit: d.countUnit || null,
       countable: !!(d.count || d.countable),
       countConfirmed: !!d.countConfirmed,
-      countAsked: !!d.countAsked
+      countAsked: !!d.countAsked,
+      // (12/11) a composite dish's ratio, when the user gave one
+      ...(d.composite ? { composite: { ratio: d.composite.ratio.slice(), ratioSource: d.composite.ratioSource } } : {})
     }));
   }
 
@@ -5245,7 +6075,17 @@
     // keyboard's dictation arrives as typing; a real word (輕鬆) only where it
     // stands like a list item. The bubble shows the corrected text; the
     // record keeps the original (textRaw).
-    const food = VOICE_MATCH && VOICE_MATCH.fixFoodWords ? VOICE_MATCH.fixFoodWords(fixedVoice.text) : { text: fixedVoice.text, changed: false };
+    // (11/27) then by pinyin on the server (鄉間旗魚 → 香煎旗魚); input is locked meanwhile
+    const sessionAtSend = chatSession;
+    chatBusy = true;
+    updateChatBusy();
+    let food;
+    const fixStarted = performance.now();
+    // (review 11/27) a C suggestion button is the app's own text: never "corrected"
+    try { food = source === 'suggestion' ? { text: fixedVoice.text, changed: false, fixes: [] } : await fixFoodText(fixedVoice.text); }
+    finally { chatBusy = false; updateChatBusy(); }
+    const fixWaitMs = Math.round(performance.now() - fixStarted);
+    if (sessionAtSend !== chatSession) return; // the chat was left meanwhile
     const fixed = { text: food.text, changed: fixedVoice.changed };
     const said = fixed.text;
     const content = sel && sel.type === 'dish' ? `我點選了 ${sel.name}。${said}`
@@ -5257,12 +6097,14 @@
       actor: 'user', target: sel ? (sel.type === 'dish' ? sel.no : 'meal') : null, attemptId,
       source: source === 'suggestion' ? 'suggestion' : (chatVoiceUsed ? 'voice' : 'typed'),
       // contextDish: the dish this message is about (selected, or the recent one; 'meal' for 整餐)
-      detail: { length: text.length, selected: sel ? sel.type : null, voiceFixed: fixed.changed, foodWordsFixed: food.changed, contextDish: sel && sel.type === 'meal' ? 'meal' : chatContextNo(sel), scenario: chatScenarioNo }
+      detail: { length: text.length, selected: sel ? sel.type : null, voiceFixed: fixed.changed, foodWordsFixed: food.changed, fixWaitMs, contextDish: sel && sel.type === 'meal' ? 'meal' : chatContextNo(sel), scenario: chatScenarioNo }
     });
+    logFoodWordFixes(food.fixes, 'chat', { attemptId, target: sel ? (sel.type === 'dish' ? sel.no : 'meal') : null, source: source === 'suggestion' ? 'suggestion' : (chatVoiceUsed ? 'voice' : 'typed') });
+    logFoodWordSkip(food, 'chat', { attemptId, target: sel ? (sel.type === 'dish' ? sel.no : 'meal') : null, source: chatVoiceUsed ? 'voice' : 'typed' });
     if (source === 'typed') chatVoiceUsed = false;
     addChatMessage('user', content, {
       selected: sel ? (sel.type === 'dish' ? { type: 'dish', no: sel.no } : { type: 'meal' }) : null,
-      thumb: sel && sel.type === 'dish' ? ensureReportThumb(sel.det) : null,
+      thumb: sel && sel.type === 'dish' && sel.det.onPhoto !== false ? ensureReportThumb(sel.det) : null,
       meta: { source, ...(voice ? { voiceRaw: text, voiceFixed: said } : {}), ...(food.changed ? { textRaw: text, foodWordFixes: food.fixes } : {}) }
     });
     if (source === 'typed' && chatInput) chatInput.value = '';
@@ -5338,7 +6180,8 @@
       name: chatDishName(d), category: d.category === 'beverage' ? 'beverage' : 'food',
       // (a list — 調味 — as text, so an unchanged list is not a change)
       ...Object.fromEntries(Object.entries(d.detail || {}).map(([k, v]) => [k, Array.isArray(v) ? v.join('、') : v]).filter(([, v]) => v)),
-      count: d.count || null, notes: (d.notes || []).length
+      count: d.count || null, notes: (d.notes || []).length,
+      ...(d.composite ? { compositeRatio: d.composite.ratio.join(':') } : {})
     });
     const beforeSnaps = new Map(chatAllDets().map(d => [d, snap(d)]));
     const beforeSources = new Map(chatAllDets().map(d => [d, { ...(d.fieldSource || {}) }])); // (11/13) sourceOnly
@@ -5445,6 +6288,15 @@
     const touch = det => { if (det && !touched.includes(det)) touched.push(det); };
     const before = new Map(all.map(d => [d, calorieKey(d)]));
 
+    // (12/11) a composite dish's ratio — only numbers the user said (server-parsed)
+    (data.compositeRatios || []).forEach(c => {
+      const det = byNo(c.no);
+      const comp = det && compositeOf(det);
+      if (!comp || !PictaComposite.validRatio(c.ratio, comp.parts)) return;
+      det.composite = { ratio: c.ratio.slice(), ratioSource: 'user' };
+      det.chatDescribed = true;
+      touch(det);
+    });
     (data.renameDishes || []).forEach(r => {
       const det = byNo(r.no);
       if (!det) return;
@@ -5611,7 +6463,7 @@
   }
   // What the calorie depends on (notes alone never trigger a recalculation)
   // (調味 never changes the calories: left out)
-  const calorieKey = d => JSON.stringify([chatDishName(d), d.category, { ...(d.detail || {}), seasonings: undefined }, d.count || null, !!d.countConfirmed]);
+  const calorieKey = d => JSON.stringify([chatDishName(d), d.category, { ...(d.detail || {}), seasonings: undefined }, d.count || null, !!d.countConfirmed, d.composite ? d.composite.ratio : null]);
 
   chatForm?.addEventListener('submit', e => {
     e.preventDefault();
@@ -5714,7 +6566,7 @@
     chatFinishIncomplete = incomplete;
     // (11/01) the scenario questions first; saved after the last
     const st = scenarioState();
-    if (st) askChatScenario(st.next);
+    if (st){ stopChatListening(); showReportScenario(); }
   });
 
   /* B/C scenario questions (11/01): the system posts each question as an AI
