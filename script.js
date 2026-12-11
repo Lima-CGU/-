@@ -1940,7 +1940,9 @@
   let candidateSelectedIndex = 0;
   let candidateOnClose = null;
   let candidateOnConfirm = null;
+  let candidatePrepare = null; // (round 2) async text -> prepared foods (Group A rename)
   let candidateHideTimer = null;
+  const CANDIDATE_LOADING_TEXT = candidateLoading ? candidateLoading.textContent : '';
 
   function renderCandidateList(){
     candidateList.innerHTML = '';
@@ -1994,6 +1996,7 @@
     candidateSelectedIndex = choices.length ? 0 : -1;
     candidateOnClose = onClose || null;
     candidateOnConfirm = opts.onConfirm || null;
+    candidatePrepare = opts.prepare || null;
     candidateCustomInput.hidden = !opts.allowCustom;
     candidateCustomInput.value = '';
     candidateLoading.hidden = !opts.loading;
@@ -2019,6 +2022,7 @@
     candidateChoices = [];
     candidateOnClose = null;
     candidateOnConfirm = null;
+    candidatePrepare = null;
     candidateCustomInput.hidden = true;
     candidateCustomInput.value = '';
     candidateLoading.hidden = true;
@@ -2040,9 +2044,12 @@
     // (Safari ends an IME choice with keyCode 229 and isComposing false)
     if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229){ e.preventDefault(); candidateConfirmBtn.click(); }
   });
-  candidateConfirmBtn.addEventListener('click', () => {
+  let candidateBusy = false;
+  candidateConfirmBtn.addEventListener('click', async () => {
+    if (candidateBusy) return;
     const det = candidateTargetDet;
-    const custom = candidateCustomInput.hidden ? '' : candidateCustomInput.value.trim().slice(0, DISH_NAME_MAX); // (a longer name made the record fail validation)
+    const typedRaw = candidateCustomInput.hidden ? '' : candidateCustomInput.value.trim();
+    let custom = typedRaw.slice(0, DISH_NAME_MAX); // (a longer name made the record fail validation)
     const choice = candidateChoices[candidateSelectedIndex];
     if (det && !custom && !choice && !candidateCustomInput.hidden){
       showToast('請選一個菜名,或自己輸入');
@@ -2050,11 +2057,37 @@
     }
     const onConfirm = candidateOnConfirm;
     const prevCategory = det ? det.category : null;
+    // (teacher 11/27 round 2) Group A rename: the typed text goes through
+    // homophones -> connector split -> dictionary split first (prepareFoodInput);
+    // the first food is the name, the others come back to onConfirm
+    let prep = null;
+    if (det && custom && candidatePrepare){
+      const prepare = candidatePrepare;
+      candidateBusy = true;
+      const ctrls = [candidateConfirmBtn, candidateCancelBtn, candidateCustomInput];
+      ctrls.forEach(el => { el.disabled = true; });
+      candidateLoading.textContent = '整理中…';
+      candidateLoading.hidden = false;
+      try { prep = await prepare(typedRaw.slice(0, 500)); }
+      catch (err){ prep = null; }
+      finally {
+        candidateBusy = false;
+        ctrls.forEach(el => { el.disabled = false; });
+        candidateLoading.hidden = true;
+        candidateLoading.textContent = CANDIDATE_LOADING_TEXT;
+      }
+      // the sheet was closed / reset while the server answered
+      if (candidateTargetDet !== det) return;
+      if (prep && prep.foods.length) custom = prep.foods[0].name.slice(0, DISH_NAME_MAX);
+    }
+    const restCount = prep ? prep.foods.length - 1 : 0;
+    const how = { inputType: 'typed', typed: typedRaw || null, prep };
     if (det && custom && custom === splitNameConfidence(det.name || '').name){
       // (audit 11/17) the same name typed again: nothing changes (no rename, the
-      // confidence stays) — the sheet just closes
+      // confidence stays) — the sheet just closes. (round 2) Other foods in the
+      // same text are still added.
       closeCandidateDialog();
-      if (onConfirm) onConfirm(det, prevCategory, { inputType: 'typed', unchanged: true });
+      if (onConfirm) onConfirm(det, prevCategory, { ...how, unchanged: !restCount, nameKept: true });
       return;
     }
     if (det && custom){
@@ -2071,7 +2104,7 @@
       setConfirmState(det, 'confirmed');
     }
     closeCandidateDialog();
-    if (det && onConfirm) onConfirm(det, prevCategory, { inputType: custom ? 'typed' : 'picked', typed: custom || null });
+    if (det && onConfirm) onConfirm(det, prevCategory, custom ? how : { inputType: 'picked', typed: null });
   });
 
   // Low-confidence auto-detected dishes queue up here and are reviewed one
@@ -4370,6 +4403,7 @@
     const local = VOICE_MATCH && VOICE_MATCH.fixFoodWords ? VOICE_MATCH.fixFoodWords(raw, opts) : { text: raw, fixes: [] };
     const fixes = (local.fixes || []).map(f => ({ from: f.from, to: f.to, method: 'table' }));
     let out = local.text;
+    let pieces = null;
     let pinyin = 'none'; // 'ok' | 'skipped' (server slow / down / busy) | 'none' (nothing to check)
     if (/[\u3400-\u9fff]{2}/.test(out)){
       pinyin = 'skipped';
@@ -4378,22 +4412,77 @@
       try {
         const res = await fetch(`${BACKEND_URL}/api/food-words`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: out }), signal: ctrl.signal
+          body: JSON.stringify(opts.split ? { text: out, split: true } : { text: out }), signal: ctrl.signal
         });
         const data = res.ok ? await res.json() : null;
         if (data && typeof data.text === 'string' && !data.error) pinyin = 'ok';
         // a replacement keeps the length (same number of syllables); anything else is ignored
-        if (data && typeof data.text === 'string' && data.text.length === out.length && Array.isArray(data.fixes) && data.fixes.length){
+        let textOk = !!(data && typeof data.text === 'string' && data.text.length === out.length);
+        if (textOk && Array.isArray(data.fixes) && data.fixes.length){
           const ok = data.fixes.filter(f => f && typeof f.from === 'string' && typeof f.to === 'string' && f.from.length >= 2 && f.from.length === f.to.length);
           if (ok.length === data.fixes.length){
             out = data.text;
             ok.forEach(f => fixes.push({ from: f.from, to: f.to, method: 'pinyin' }));
-          }
+          } else textOk = false;
         }
+        // (round 2) split: the server's pieces, each read by the longest
+        // dictionary match; only if they are really pieces of this text
+        if (opts.split && textOk && pinyin === 'ok') pieces = cleanSplitPieces(data.pieces, out);
       } catch (err){ /* offline / slow: the table's result stands */ }
       finally { clearTimeout(timer); }
     }
-    return { text: out, changed: out !== raw, fixes, pinyin };
+    return { text: out, changed: out !== raw, fixes, pinyin, ...(opts.split ? { pieces } : {}) };
+  }
+  // the server's split, checked: every piece / food / cooking word is text
+  // that is really in the (fixed) sentence; anything odd -> null (local split)
+  function cleanSplitPieces(list, text){
+    if (!Array.isArray(list) || !list.length || list.length > 20) return null;
+    const str = (v, max) => typeof v === 'string' && v.trim() && v.length <= max && text.includes(v.trim());
+    const out = [];
+    for (const p of list){
+      if (!p || !str(p.piece, 500) || !Array.isArray(p.foods) || !p.foods.length || p.foods.length > 20) return null;
+      const foods = [];
+      for (const f of p.foods){
+        if (!f || !str(f.name, 500)) return null;
+        const cooking = f.cooking == null ? null : (str(f.cooking, 10) ? f.cooking.trim() : undefined);
+        if (cooking === undefined) return null;
+        foods.push({ name: f.name.trim(), cooking });
+      }
+      const unmatched = Array.isArray(p.unmatched) ? p.unmatched.filter(u => str(u, 500)).map(u => u.trim()).slice(0, 10) : [];
+      out.push({ piece: p.piece.trim(), foods, split: foods.length > 1, unmatched });
+    }
+    return out;
+  }
+  /* (teacher 11/27 round 2) Group A rename + scenario food box: a typed text
+     -> foods, in this order: ① homophones (table, then pinyin on the server),
+     ② split at connectors / position words, ③ each piece split by the
+     longest match against the food data (on the server, where the data is
+     loaded — 炒玉米青豆紅蘿蔔 -> 玉米 / 青豆 / 紅蘿蔔, cooking 炒). Server slow /
+     down -> ① table only and ② here (no ③).
+     -> fixFoodText's result + foods: [{ name, cooking }], pieces, dictionary (③ ran) */
+  async function prepareFoodInput(text){
+    const food = await fixFoodText(text, { foodInput: true, split: true });
+    let pieces = food.pieces;
+    const dictionary = !!pieces;
+    if (!pieces) pieces = FIELD_DEFAULTS.splitFoods(food.text).map(piece => ({ piece, foods: [{ name: piece, cooking: null }], split: false, unmatched: [] }));
+    if (!pieces.length) pieces = [{ piece: food.text, foods: [{ name: food.text, cooking: null }], split: false, unmatched: [] }];
+    return { ...food, pieces, dictionary, foods: pieces.flatMap(p => p.foods) };
+  }
+  /* Events of one prepared text (system, not counted): homophone_corrected /
+     homophone_check_skipped as before, (round 2) food_split when it became 2+
+     foods, food_split_unmatched for each piece with a part that matched nothing
+     (that piece was kept as typed). */
+  function logFoodPrep(prep, typed, input, o = {}){
+    logFoodWordFixes(prep.fixes, input, o);
+    logFoodWordSkip(prep, input, o);
+    const base = { actor: 'system', target: o.target == null ? null : o.target, attemptId: o.attemptId || null, source: o.source || null };
+    if (prep.foods.length > 1) logEvent('food_split', { ...base, field: 'text', before: typed, after: prep.foods.map(f => f.name).join('、'), detail: {
+      text: typed, ...(prep.text !== typed ? { fixedText: prep.text } : {}),
+      foods: prep.foods.map(f => ({ name: f.name, ...(f.cooking ? { cooking: f.cooking } : {}) })),
+      by: prep.pieces.length > 1 && prep.pieces.some(p => p.split) ? 'both' : prep.pieces.length > 1 ? 'separator' : 'dictionary',
+      dictionary: prep.dictionary, input } });
+    prep.pieces.filter(p => p.unmatched.length).forEach(p => logEvent('food_split_unmatched', { ...base, field: 'text', before: typed, after: p.piece, status: 'failed', detail: {
+      text: typed, ...(prep.text !== typed ? { fixedText: prep.text } : {}), piece: p.piece, unmatched: p.unmatched, input } }));
   }
   // one system event per replacement (not counted in userActionCount)
   // (review) when the pinyin check could not run (server slow / down / too many
@@ -4527,39 +4616,46 @@
     }, {
       allowCustom: true,
       loading: false,
+      // (round 2) ① homophones ② connectors / position words ③ longest dictionary match
+      prepare: prepareFoodInput,
       onConfirm(target, prevCategory, how){
         // (11/27) a whole sentence typed as the name (「醬燒肉塊上有薑絲下方有滷蛋」):
-        // the first food is this dish's name, the others are added foods (like
-        // the scenario ones: chips under the photo, each can be opened / deleted)
-        const pieces = how && how.inputType === 'typed' && how.typed && !how.unchanged ? FIELD_DEFAULTS.splitFoods(how.typed) : [];
-        const restFoods = pieces.length > 1 ? pieces.slice(1) : [];
-        // the sentence as typed (CSV inputText); a later plain rename clears it
-        // (an added food keeps the text it was typed as)
-        if (how && how.inputType === 'typed' && !how.unchanged && (restFoods.length || target.onPhoto !== false)) target.inputText = restFoods.length ? how.typed : undefined;
-        if (restFoods.length){
-          const first = pieces[0].slice(0, DISH_NAME_MAX);
-          if (first === splitNameConfidence(nameBefore || '').name){
-            // the first food is the name it already had: the name stays as it was
-            target.name = nameBefore;
-            target.confidence = confidenceBefore;
-          } else target.name = first;
-          if (target.labelEl) renderDetLabel(target.labelEl, target);
+        // the first food is this dish's name (set by the sheet), the others are
+        // added foods (like the scenario ones: chips under the photo, each can
+        // be opened / deleted)
+        const prep = how && how.inputType === 'typed' ? how.prep : null;
+        const foods = prep ? prep.foods : [];
+        const restFoods = foods.length > 1 ? foods.slice(1) : [];
+        const typed = how && how.typed;
+        const renamed = target.name !== nameBefore;
+        // one attempt for this rename and the foods it added
+        const renameAid = renamed || restFoods.length ? nextAttemptId() : null;
+        // (round 2) what happened to the typed text (system, not counted)
+        if (prep) logFoodPrep(prep, typed, 'rename', { target: dishNoOf(target), attemptId: renameAid, source: 'typed' });
+        if (how && how.unchanged) return;
+        // the sentence as typed (CSV inputText) when the name is not exactly it
+        // (fixed / split); a later plain rename clears it (an added food keeps
+        // the text it was typed as)
+        if (how && how.inputType === 'typed' && typed && target.onPhoto !== false){
+          target.inputText = splitNameConfidence(target.name || '').name !== typed ? typed : undefined;
         }
-        if (currentMealMeta && target.name !== nameBefore) currentMealMeta.editLog.renameCount += 1;
-        const renameAid = target.name !== nameBefore ? nextAttemptId() : null;
-        if (target.name !== nameBefore) logEvent('dish_renamed', {
+        if (currentMealMeta && renamed) currentMealMeta.editLog.renameCount += 1;
+        if (renamed) logEvent('dish_renamed', {
           actor: 'user', target: dishNoOf(target), field: 'name',
           before: splitNameConfidence(nameBefore || '').name, after: splitNameConfidence(target.name || '').name,
           attemptId: renameAid,
           detail: {
             inputType: (how && how.inputType) || 'picked', // typed a name / picked a candidate
-            ...(restFoods.length ? { splitInto: pieces.length } : {}),
+            ...(restFoods.length ? { splitInto: foods.length } : {}),
+            ...(prep && prep.changed ? { foodWordsFixed: true } : {}),
             ...(target.category !== prevCategory ? { categoryBefore: prevCategory, categoryAfter: target.category } : {})
           }
         });
-        if (target.name !== nameBefore && !target.count) target.countable = false; // re-learned from the next calculation
+        if (renamed && !target.count) target.countable = false; // re-learned from the next calculation
         // a new name may mean another food type (蘋果 → 炒飯): its fields follow
-        if (target.name !== nameBefore) retypeAfterRename(target, { oldName: splitNameConfidence(nameBefore || '').name });
+        if (renamed) retypeAfterRename(target, { oldName: splitNameConfidence(nameBefore || '').name });
+        // (round 2) 「炒玉米青豆」: 炒 is the cooking of 玉米 (this dish) too
+        if (renamed && foods[0] && foods[0].cooking) applySplitCooking(target, foods[0].cooking, dishNoOf(target));
         // a category switch (food <-> beverage) swaps the cooking options;
         // drop a cooking method the new list doesn't have
         if (target.category !== prevCategory && target.detail && target.detail.cookingMethod){
@@ -4577,10 +4673,11 @@
           markExtraIncomplete(target); // (an added food: 資料不足，未估算)
         }
         if (restFoods.length){
-          const added = restFoods.map(piece => addReportExtraFood(piece, {
+          const added = restFoods.map(f => addReportExtraFood(f.name, {
             // (review) the name kept as it was: no dish_renamed, but the added foods still share one attempt
-            source: 'rename-split', typed: how.typed, attemptId: renameAid || nextAttemptId(), nameKept: !renameAid,
-            splitFromDish: target.id, splitFromNo: dishNoOf(target), splitCount: pieces.length
+            source: 'rename-split', typed, attemptId: renameAid, nameKept: !renamed,
+            splitFromDish: target.id, splitFromNo: dishNoOf(target), splitCount: foods.length,
+            foodWordsFixed: !!(prep && prep.changed), cooking: f.cooking
           }).name);
           renderReportExtraChips();
           updateReportDone();
@@ -4759,7 +4856,7 @@
     else updateReportDone();
   }
 
-  /* done: every dish filled -> the scenario questions (11/01; 3 since 11/14) -> save
+  /* done: every dish filled -> the scenario questions (11/01; 2 since 11/27) -> save
      (with group) -> Diary */
   reportDoneBtn.addEventListener('click', () => {
     if (reportDoneBtn.disabled || isSavingMeal || reportScenarioOn) return;
@@ -4767,11 +4864,12 @@
     showReportScenario();
   });
 
-  /* Group A scenario page: 「第 n / 3 題」, the question, 「有,回去修改」 and
-     「沒有,下一題」. 有 on questions 1–2 asks for a food to add (an onPhoto:false
-     dish, like a chat-added one, with its type's presets) and stays on the
-     question; 有 on question 3 goes back to the dishes, and the next 「完成」 asks that
-     question again (answered ones are not asked again). */
+  /* Group A scenario page: 「第 n / 2 題」, the question, 「有，補充食物」 and
+     「沒有，下一題」 (last: 「沒有，完成」). 有 asks for a food to add (an
+     onPhoto:false dish, like a chat-added one, with its type's presets); on
+     question 1 it stays on the question, on the last one (11/27) the food sent
+     is the answer and the meal is saved at once. (The old question 3's
+     「有，回去修改」 path is kept below for a question > 2, never asked now.) */
   function showReportScenario(again){
     const st = scenarioState();
     if (!st || !reportScenario) return;
@@ -4781,7 +4879,7 @@
     reportScreenEl.classList.add('report-scenario-on');
     reportScenario.hidden = false;
     reportScenarioNoEl.textContent = `第 ${no} / ${SCENARIO_PROMPTS.length} 題`;
-    // questions 1–2 add a food; 3 goes back to the dishes
+    // questions 1–2 add a food (a 3rd question — deleted 11/27 — went back to the dishes)
     reportScenarioYes.textContent = no <= 2 ? '有，補充食物' : '有，回去修改';
     // (11/14) the last question saves the meal
     reportScenarioNone.textContent = no === SCENARIO_PROMPTS.length ? '沒有，完成' : '沒有，下一題';
@@ -4892,6 +4990,9 @@
       det.detail = { ...(det.detail || {}), portionGrams: grams };
       setFieldSource(det, 'portionGrams', 'user');
     }
+    // (round 2) a cooking word split off the text (「炒玉米青豆紅蘿蔔」): its
+    // cooking method is this food's preset (like a cooking word in a name)
+    applySplitCooking(det, o.cooking, target);
     // fruit starts at DEFAULT_COUNT, as on Page 4 (待老師確認)
     if (FIELD_DEFAULTS.alwaysCounted(det.foodType, det.category) && !Number.isInteger(det.count)){
       det.count = FIELD_DEFAULTS.DEFAULT_COUNT;
@@ -4910,6 +5011,20 @@
     else markExtraIncomplete(det);
     return { det, name, grams };
   }
+  /* (round 2) The cooking word in front of split foods (炒 of 炒玉米青豆紅蘿蔔)
+     -> each food's cooking method, as a preset (source 'default', like a
+     cooking word in a dish name); only where the type has 烹調方式 and the
+     user has not chosen one. default_applied reason 'split-cooking'. */
+  function applySplitCooking(det, word, target){
+    if (!word) return;
+    const method = FIELD_DEFAULTS.cookingFromName(word, det.category === 'beverage' ? 'beverage' : 'food');
+    if (!method || !dishFields(det).includes('cookingMethod')) return;
+    if (det.fieldSource && det.fieldSource.cookingMethod === 'user') return;
+    if (!FOOD_COOKING_METHODS.some(m => m.value === method)) return;
+    det.detail = { ...(det.detail || {}), cookingMethod: method };
+    setFieldSource(det, 'cookingMethod', 'default');
+    logEvent('default_applied', { actor: 'system', target, detail: { foodType: det.foodType, fields: { cookingMethod: method }, reason: 'split-cooking', cookingWord: word } });
+  }
   let scenarioFoodBusy = false;
   async function submitScenarioFood(){
     const st = scenarioState();
@@ -4924,24 +5039,24 @@
     const scenarioCtrls = [reportScenarioInput, document.getElementById('reportScenarioSubmit'), reportScenarioYes, reportScenarioNone];
     scenarioCtrls.forEach(el => { if (el) el.disabled = true; });
     let food;
-    try { food = await fixFoodText(typed, { foodInput: true }); }
+    // (round 2) ① homophones ② connectors / position words ③ longest dictionary match
+    try { food = await prepareFoodInput(typed); }
     finally {
       scenarioFoodBusy = false;
       scenarioCtrls.forEach(el => { if (el) el.disabled = isSavingMeal; });
     }
     // the question moved on / the meal was left while the server answered
     if (scenarioState() !== st || st.next !== no || !reportScenarioOn || isSavingMeal) return;
-    // (11/17) several foods in one send (「薑絲5克以及青蔥」, 11/27 also 「…上有…下方有…」):
-    // one added food each, each with its own grams; homophones are fixed first.
+    // (11/17) several foods in one send (「薑絲5克以及青蔥」, 11/27 also 「…上有…下方有…」
+    // and 「炒玉米青豆紅蘿蔔」): one added food each, each with its own grams.
     // Still ONE answer and ONE attempt (the counting is unchanged); one system dish_added per food.
-    const pieces = FIELD_DEFAULTS.splitFoods(food.text);
+    const pieces = food.foods;
     const split = pieces.length > 1;
     const aid = nextAttemptId();
-    logFoodWordFixes(food.fixes, 'scenario', { attemptId: aid, source: 'typed' });
-    logFoodWordSkip(food, 'scenario', { attemptId: aid, source: 'typed' });
+    logFoodPrep(food, typed, 'scenario', { attemptId: aid, source: 'typed' });
     const items = [];
-    pieces.forEach(piece => {
-      const { det, name, grams } = addReportExtraFood(piece, { source: 'scenario', scenarioNo: no, typed, attemptId: aid, foodWordsFixed: food.changed, splitCount: pieces.length });
+    pieces.forEach(f => {
+      const { det, name, grams } = addReportExtraFood(f.name, { source: 'scenario', scenarioNo: no, typed, attemptId: aid, foodWordsFixed: food.changed, splitCount: pieces.length, cooking: f.cooking });
       const extraInfo = { ...(name !== typed ? { text: typed } : {}), ...(food.changed ? { foodWordFixes: food.fixes } : {}), ...(Number.isInteger(grams) ? { portionGrams: grams } : {}) };
       st.added.push({ no, name, dishId: det.id, ...extraInfo });
       items.push({ name, ...(Number.isInteger(grams) ? { portionGrams: grams } : {}) });
@@ -4953,6 +5068,13 @@
       ...(food.changed ? { foodWordFixes: food.fixes } : {}),
       ...(split ? { items } : items[0] && items[0].portionGrams ? { portionGrams: items[0].portionGrams } : {})
     }, 'typed', aid);
+    // (teacher 11/27 round 2) the last question: a food sent is its answer —
+    // the meal is saved at once, as after 「沒有，完成」
+    if (no === SCENARIO_PROMPTS.length){
+      st.next += 1;
+      finishReportMeal();
+      return;
+    }
     showReportScenario(true);
   }
   document.getElementById('reportScenarioSubmit')?.addEventListener('click', submitScenarioFood);

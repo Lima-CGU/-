@@ -648,10 +648,24 @@ app.post('/api/food-words', (req, res) => {
   else if (++hit.n > FOOD_WORDS_PER_MIN) return res.status(429).json({ error: 'too many requests' });
   if (foodWordsHits.size > 5000) for (const [k, v] of foodWordsHits) if (now - v.start > 60000) foodWordsHits.delete(k);
   const text = typeof (req.body && req.body.text) === 'string' ? req.body.text.slice(0, 500) : '';
-  if (!text.trim()) return res.json({ text, changed: false, fixes: [] });
+  // (11/27 round 2) split: true (Group A rename / scenario box only) — after the
+  // pinyin fix, split at connectors / position words (field-defaults splitFoods),
+  // then each piece by the longest dictionary match. B/C never ask for it.
+  const wantSplit = !!(req.body && req.body.split === true);
+  if (!text.trim()) return res.json({ text, changed: false, fixes: [], ...(wantSplit ? { foods: [], pieces: [] } : {}) });
   try {
-    const r = getFoodPinyinFixer().fix(text);
-    res.json({ text: r.text, changed: r.changed, fixes: r.fixes.map(f => ({ from: f.from, to: f.to })) });
+    const fixer = getFoodPinyinFixer();
+    const r = fixer.fix(text);
+    const out = { text: r.text, changed: r.changed, fixes: r.fixes.map(f => ({ from: f.from, to: f.to })) };
+    if (wantSplit){
+      // pieces: each connector piece with how it was read (foods / unmatched parts)
+      out.pieces = fieldDefaults.splitFoods(r.text).map(piece => {
+        const sg = fixer.segment(piece);
+        return { piece, foods: sg.foods.map(f => ({ name: f.name, cooking: f.cooking || null })), split: sg.split, unmatched: sg.unmatched };
+      });
+      out.foods = out.pieces.flatMap(x => x.foods);
+    }
+    res.json(out);
   } catch (err){
     console.error('[food-words] failed:', err.message);
     res.json({ text, changed: false, fixes: [], error: 'unavailable' });

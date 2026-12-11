@@ -77,6 +77,18 @@ const STOP_CHARS = new Set([...'我你他她它們的了是在有沒不很也都
 const COOKING_CHARS = new Set([...'炒煎炸蒸煮烤滷燉燙拌燒燜熏']);
 const HAN = /^[㐀-鿿]+$/;
 const MAX_LEN = 8;
+// (round 2) longest-match split: common dish names that are ONE food even
+// though they are made of other words (public everyday names, not the food data)
+const COMMON_DISHES = [
+  '番茄炒蛋', '蕃茄炒蛋', '三杯雞', '滷肉飯', '魯肉飯', '雞肉飯', '和風沙拉', '宮保雞丁', '麻婆豆腐', '糖醋排骨',
+  '糖醋里肌', '蔥爆牛肉', '青椒肉絲', '螞蟻上樹', '炒米粉', '炒青菜', '燙青菜', '蛋炒飯', '肉燥飯', '控肉飯',
+  '排骨飯', '雞腿飯', '牛肉麵', '陽春麵', '酸辣湯', '玉米濃湯', '蛋花湯', '味噌湯', '貢丸湯', '紫菜湯',
+  '蚵仔煎', '蘿蔔糕', '蔥油餅', '蛋餅', '飯糰', '水煎包', '小籠包', '鍋貼', '肉圓', '筒仔米糕'
+];
+// one-character foods (a piece with one of these is never split: 三杯雞, 番茄蛋)
+const SINGLE_FOODS = new Set([...'雞鴨鵝魚蝦蟹肉蛋飯麵粥湯菜豆米餅糕'] );
+const COOKING_SET = new Set(COOKING_WORDS);
+const MAX_DISH_LEN = 10;
 
 /** One syllable with the Taiwanese-accent merges. */
 function looseSyllable(s){
@@ -101,7 +113,7 @@ function wordsFromName(name){
   return out;
 }
 
-function createFixer(words, extraKeep){
+function createFixer(words, extraKeep, extraDishes){
   const known = new Set();
   const byKey = new Map(); // loose pinyin -> Set of words
   const add = w => {
@@ -163,7 +175,73 @@ function createFixer(words, extraKeep){
     return { text: fixed, changed: fixed !== raw, fixes };
   }
 
-  return { fix, size: () => known.size, has: w => known.has(w) };
+  /* (teacher 11/27 round 2) One piece with no connector -> foods, by the
+     LONGEST dictionary match (the same words as fix(): foods1000 + TFND loaded
+     at run time + the public lists above). The fewest words that cover the
+     whole piece win (so a DB name like 滷排骨 beats 滷 + 排骨).
+       - the whole piece is a known food / dish -> not split (番茄炒蛋, 三杯雞 …);
+       - a cooking word is never a food: a leading one (炒玉米青豆紅蘿蔔) becomes
+         the cooking of the foods after it and leaves their names;
+       - split only as [cooking] food food …, every food 2+ characters;
+         anything else (one food — 醬燒肉塊 / 清燙青花菜, a one-character food —
+         三杯雞, a cooking word between / after foods — 番茄炒蛋, a later word
+         starting with 炒 — 青菜炒蛋, a protected word — 和風沙拉) stays whole;
+       - a part that matches nothing: the piece stays whole (nothing dropped,
+         nothing guessed) and the unmatched parts are reported.
+     -> { foods: [{ name, cooking }], split, unmatched: [strings] } */
+  const dishSet = new Set(COMMON_DISHES.concat(extraDishes || []));
+  const foodWords = new Set();
+  known.forEach(w => { if (!COOKING_SET.has(w) || INGREDIENT_WORDS.includes(w)) foodWords.add(w); });
+  dishSet.forEach(w => foodWords.add(w));
+  function segment(piece){
+    const p = String(piece || '').trim();
+    const whole = [{ name: p, cooking: null }];
+    if (!p) return { foods: [], split: false, unmatched: [] };
+    // grams / letters / spaces: left to the caller as one food (parseGrams)
+    if (!HAN.test(p) || foodWords.has(p) || dishSet.has(p)) return { foods: whole, split: false, unmatched: [] };
+    if (PROTECTED_WORDS.some(w => p.includes(w))) return { foods: whole, split: false, unmatched: [] };
+    const chars = [...p];
+    const n = chars.length;
+    // best[i] = fewest unmatched characters, then fewest words, covering chars[0..i)
+    const best = new Array(n + 1).fill(null);
+    best[0] = { miss: 0, words: 0, prev: -1, kind: null };
+    const better = (a, b) => !b || a.miss < b.miss || (a.miss === b.miss && a.words < b.words);
+    for (let i = 0; i < n; i++){
+      if (!best[i]) continue;
+      const here = best[i];
+      for (let len = 1; len <= MAX_DISH_LEN && i + len <= n; len++){
+        const w = chars.slice(i, i + len).join('');
+        let kind = null;
+        if (foodWords.has(w) || (len === 1 && SINGLE_FOODS.has(w))) kind = 'food';
+        else if (COOKING_SET.has(w) || (len === 1 && COOKING_CHARS.has(w))) kind = 'cook';
+        if (!kind) continue;
+        const cand = { miss: here.miss, words: here.words + 1, prev: i, kind };
+        if (better(cand, best[i + len])) best[i + len] = cand;
+      }
+      // this character matches nothing
+      const skip = { miss: here.miss + 1, words: here.words + 1, prev: i, kind: 'miss' };
+      if (better(skip, best[i + 1])) best[i + 1] = skip;
+    }
+    const tokens = [];
+    for (let j = n; j > 0; j = best[j].prev) tokens.unshift({ text: chars.slice(best[j].prev, j).join(''), kind: best[j].kind });
+    // join neighbouring unmatched characters into one part
+    const unmatched = [];
+    tokens.forEach((t, k) => {
+      if (t.kind !== 'miss') return;
+      if (k > 0 && tokens[k - 1].kind === 'miss') unmatched[unmatched.length - 1] += t.text;
+      else unmatched.push(t.text);
+    });
+    if (unmatched.length) return { foods: whole, split: false, unmatched };
+    const lead = tokens[0].kind === 'cook' ? tokens[0].text : null;
+    const rest = lead ? tokens.slice(1) : tokens;
+    const ok = rest.length >= 2
+      && rest.every(t => t.kind === 'food' && [...t.text].length >= 2)
+      && rest.slice(1).every(t => !t.text.startsWith('炒'));
+    if (!ok) return { foods: whole, split: false, unmatched: [] };
+    return { foods: rest.map(t => ({ name: t.text, cooking: lead })), split: true, unmatched: [] };
+  }
+
+  return { fix, segment, size: () => known.size, has: w => known.has(w) };
 }
 
-module.exports = { createFixer, keyOf, looseSyllable, wordsFromName, COOKING_WORDS, SEASONING_WORDS, INGREDIENT_WORDS, PROTECTED_WORDS, COMMON_WORDS, OPTION_WORDS };
+module.exports = { createFixer, keyOf, looseSyllable, wordsFromName, COOKING_WORDS, SEASONING_WORDS, INGREDIENT_WORDS, PROTECTED_WORDS, COMMON_WORDS, OPTION_WORDS, COMMON_DISHES, SINGLE_FOODS };
