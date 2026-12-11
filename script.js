@@ -369,7 +369,7 @@
   // confirm) and a picked one 1; everything else 1.
   function userActionWeight(e){
     if (e.event === 'message_submitted') return e.source === 'suggestion' ? 1 : 2;
-    if (e.event === 'dish_renamed') return e.detail && e.detail.inputType === 'typed' ? 2 : 1;
+    if (e.event === 'dish_renamed' || e.event === 'scenario_food_edited') return e.detail && e.detail.inputType === 'typed' ? 2 : 1;
     // (11/17) grams typed on the 份量 page: input 1 + confirm 1 (like a typed rename)
     if ((e.event === 'field_set' || e.event === 'field_changed') && e.field === 'portionGrams' && e.detail && e.detail.inputType === 'typed') return 2;
     // (11/01 fix) a scenario answer: a button = 1; text typed and sent = 2
@@ -386,7 +386,9 @@
   // now logged when the meal is really saved, after the last scenario answer,
   // and is no longer counted (it is not a tap of its own) — 待研究助理確認
   // (12/11) scenario_under_dish_selected = tapping a dish (question 1) = 1, like item_selected
-  const USER_ACTION_EVENTS = ['finish_pressed', 'scenario_answered', 'scenario_under_dish_selected', 'dish_reviewed', 'options_next', 'item_selected', 'edit_opened', 'field_set', 'field_changed', 'dish_renamed', 'count_changed', 'dish_added', 'dish_deleted', 'message_submitted'];
+  // (12/11) question 2's chips: scenario_food_edited (typed: input + confirm = 2,
+  // like a typed rename) / scenario_food_deleted (1, like dish_deleted)
+  const USER_ACTION_EVENTS = ['finish_pressed', 'scenario_answered', 'scenario_under_dish_selected', 'scenario_food_edited', 'scenario_food_deleted', 'dish_reviewed', 'options_next', 'item_selected', 'edit_opened', 'field_set', 'field_changed', 'dish_renamed', 'count_changed', 'dish_added', 'dish_deleted', 'message_submitted'];
   // What goes onto the record: events, the new times and userActionCount.
   function taskSummary(){
     const task = currentTask;
@@ -4105,6 +4107,19 @@
   }
 
   function selectReportDish(id){
+    if (!id && scenarioReturnTo2 && reportActive && !chatMode && !isSavingMeal){
+      // (12/11) a dish opened from question 2 is closed (完成這道菜 / deleted): back to the question
+      scenarioReturnTo2 = false;
+      reportSelectedId = null;
+      reportScreenEl.classList.remove('report-stepping');
+      stopReportListening();
+      setReportVoiceMsg('');
+      logEvent('scenario_returned', { actor: 'system', detail: { no: SCENARIO_PROMPTS.length } });
+      refreshMarkerStates();
+      renderReportPanel();
+      showReportScenario();
+      return;
+    }
     if (id !== reportSelectedId){
       stopReportListening();
       setReportVoiceMsg('');
@@ -4139,6 +4154,7 @@
 
   function enterReportMode(){
     reportActive = true;
+    scenarioReturnTo2 = false;
     reportExtraDets = [];
     reportEmptyHint.textContent = REPORT_EMPTY_HINT;
     hideReportScenario();
@@ -4930,6 +4946,8 @@
     reportScenarioNoEl.textContent = `第 ${no} / ${SCENARIO_PROMPTS.length} 題`;
     reportScenarioQ.textContent = SCENARIO_PROMPTS[no - 1];
     const hadText = st.answers.some(a => a.no === no && a.answer === 'text');
+    if (scenarioBackBtn) scenarioBackBtn.hidden = no === 1;
+    closeScenarioChipEdit();
     if (no === 1){
       reportScenarioYes.hidden = true;
       reportScenarioNone.textContent = scenarioAddedNow(1).length ? '沒有了，下一步' : '都沒有';
@@ -4980,7 +4998,8 @@
     if (!scenarioDishList) return;
     const st = scenarioState();
     scenarioDishList.textContent = '';
-    const list = st && st.next === 1 ? currentDetections.filter(d => !d.loading) : [];
+    // question 1: the photo's dishes; question 2 (12/11): every dish, to go back and change it
+    const list = !st ? [] : st.next === 1 ? currentDetections.filter(d => !d.loading) : currentDetections.concat(extraDets()).filter(d => !d.loading);
     list.forEach(det => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -4988,12 +5007,12 @@
       b.dataset.id = det.id;
       b.classList.toggle('is-active', det === scenarioUnderDet);
       b.setAttribute('aria-pressed', String(det === scenarioUnderDet));
-      b.textContent = `${circledNo(dishNoOf(det))} ${splitNameConfidence(det.name || '').name}`;
+      b.textContent = `${det.onPhoto === false ? `＋${dishNoOf(det)}.` : circledNo(dishNoOf(det))} ${splitNameConfidence(det.name || '').name}`;
       scenarioDishList.appendChild(b);
     });
     scenarioDishList.hidden = !list.length;
     if (scenarioListHint){
-      scenarioListHint.textContent = list.length ? '也可以點下面的菜名：' : '';
+      scenarioListHint.textContent = !list.length ? '' : st.next === 1 ? '也可以點下面的菜名：' : '要修改哪一道菜？點照片上或下面的菜名：';
       scenarioListHint.hidden = !list.length;
     }
   }
@@ -5028,7 +5047,7 @@
   function onScenarioDishTap(det, via){
     const st = scenarioState();
     if (!st || !det || isSavingMeal || scenarioFoodBusy || scenarioTapTooSoon()) return;
-    if (st.next !== 1) return;
+    if (st.next !== 1){ scenarioEditDish(det, via); return; }
     if (scenarioUnderDet !== det){
       scenarioUnderDet = det;
       // (12/11) recorded + counted 1 (tapping a dish)
@@ -5045,7 +5064,7 @@
   }
   scenarioDishList?.addEventListener('click', e => {
     const b = e.target.closest('.scenario-dish-btn');
-    const det = b && currentDetections.find(d => d.id === b.dataset.id);
+    const det = b && currentDetections.concat(extraDets()).find(d => d.id === b.dataset.id);
     if (det) onScenarioDishTap(det, 'list');
   });
   /* 「＋香蕉」 chips under the photo for the foods added off the photo. A: a
@@ -5101,6 +5120,140 @@
     renderReportExtraChips();
     if (reportActive){ refreshMarkerStates(); sizeReportPhotoSlot(); }
   }
+  /* (12/11) question 2: go back and change any dish (marker or list).
+     A: that dish's pages open; closing it (完成這道菜 / delete) comes back to
+     question 2. B/C: the dish is selected in the chat — 「完成」 asks
+     question 2 again. Recorded (scenario_edit_dish_opened), not counted:
+     the tap itself is the counted item_selected, as anywhere else. */
+  var scenarioReturnTo2 = false;
+  function scenarioEditDish(det, via){
+    const st = scenarioState();
+    logUserAction('scenario_edit_dish_opened', { target: dishNoOf(det), detail: { no: st ? st.next : null, via } });
+    hideReportScenario();
+    if (chatMode){
+      if (reportSelectedId !== det.id) toggleChatDish(det, 'scenario');
+      else updateChatSelection();
+      renderReportExtraChips();
+      requestAnimationFrame(sizeChatInput);
+      return;
+    }
+    scenarioReturnTo2 = true;
+    logReportSelect(det, 'user', 'scenario');
+    selectReportDish(det.id);
+  }
+  // 上一步 on question 2: A -> the last dish's last page; B/C -> the chat
+  scenarioBackBtn?.addEventListener('click', () => {
+    const st = scenarioState();
+    if (!st || st.next === 1 || isSavingMeal || scenarioFoodBusy || scenarioTapTooSoon()) return;
+    if (chatMode){
+      logUserAction('scenario_back', { detail: { no: st.next, to: 'chat' } }); // recorded, not counted (like step_back)
+      hideReportScenario();
+      requestAnimationFrame(sizeChatInput);
+      return;
+    }
+    const all = requiredReportDets().filter(d => !d.loading);
+    const last = all[all.length - 1];
+    logUserAction('scenario_back', { target: last ? dishNoOf(last) : null, detail: { no: st.next, to: last ? 'dish' : 'dishes' } });
+    hideReportScenario();
+    if (!last){ updateReportDone(); return; }
+    scenarioReturnTo2 = true;
+    logEvent('edit_opened', { actor: 'system', target: dishNoOf(last), detail: { what: 'fields' } });
+    selectReportDish(last.id);
+    const steps = reportSteps(last);
+    last.step = steps[steps.length - 1];
+    renderReportStep(last);
+    sizeReportPhotoSlot();
+  });
+  /* the added-food chips (both questions): a tap opens 修改 (the name, grams
+     too: 「薑絲5克」) / 刪除 / 取消 */
+  const scenarioChipEdit = document.getElementById('scenarioChipEdit');
+  const scenarioChipInput = document.getElementById('scenarioChipInput');
+  var scenarioChipDet = null;
+  function closeScenarioChipEdit(){
+    scenarioChipDet = null;
+    if (scenarioChipEdit) scenarioChipEdit.hidden = true;
+    if (scenarioChips) scenarioChips.querySelectorAll('.scenario-chip').forEach(c => c.classList.remove('is-active'));
+  }
+  scenarioChips?.addEventListener('click', e => {
+    const chip = e.target.closest('.scenario-chip');
+    const det = chip && extraDets().find(d => d.id === chip.dataset.id);
+    if (!det || isSavingMeal || scenarioFoodBusy) return;
+    if (scenarioChipDet === det){ closeScenarioChipEdit(); sizeReportPhotoSlot(); return; }
+    closeScenarioChipEdit();
+    scenarioChipDet = det;
+    chip.classList.add('is-active');
+    logUserAction('scenario_food_opened', { target: dishNoOf(det), detail: { no: det.scenarioNo || null } }); // recorded, not counted
+    const g = Number.isInteger((det.detail || {}).portionGrams) ? `${det.detail.portionGrams}克` : '';
+    scenarioChipInput.value = `${splitNameConfidence(det.name || '').name}${g}`;
+    scenarioChipEdit.hidden = false;
+    sizeReportPhotoSlot();
+    scenarioChipInput.focus();
+  });
+  document.getElementById('scenarioChipCancel')?.addEventListener('click', () => {
+    if (scenarioChipDet) logUserAction('cancel', { target: dishNoOf(scenarioChipDet), detail: { what: 'scenario-food' } });
+    closeScenarioChipEdit();
+    sizeReportPhotoSlot();
+  });
+  // calories of an added food after its name / grams changed
+  function recalcExtraFood(det, wasComplete){
+    if (chatMode){
+      if (det.countable && !det.countConfirmed) Calorie.markNeedsCount(det.id, det.countUnit);
+      else if ((det.detail || {}).size || Number.isInteger((det.detail || {}).portionGrams)) notifyDishDetailComplete(det, det.kcalStarted ? 'changed' : 'completed');
+      det.kcalStarted = true;
+      renderChatTotal();
+      return;
+    }
+    if (isDishComplete(det)) notifyDishDetailComplete(det, wasComplete ? 'changed' : 'completed');
+    else { Calorie.forget(det.id); markExtraIncomplete(det); }
+    updateReportDone();
+  }
+  function saveScenarioChip(){
+    const det = scenarioChipDet;
+    const typed = scenarioChipInput.value.trim().slice(0, 30);
+    if (!det || !typed || isSavingMeal || scenarioFoodBusy) return;
+    const parsed = FIELD_DEFAULTS.parseGrams(typed);
+    const name = (parsed.name || '').trim().slice(0, 30);
+    const oldName = splitNameConfidence(det.name || '').name;
+    const oldGrams = Number.isInteger((det.detail || {}).portionGrams) ? det.detail.portionGrams : null;
+    const grams = Number.isInteger(parsed.grams) ? parsed.grams : oldGrams;
+    if (!name || (name === oldName && grams === oldGrams)){ closeScenarioChipEdit(); sizeReportPhotoSlot(); return; }
+    const wasComplete = isDishComplete(det);
+    logEvent('scenario_food_edited', { actor: 'user', target: dishNoOf(det), field: 'name', before: oldName, after: name, attemptId: nextAttemptId(),
+      detail: { no: det.scenarioNo || null, inputType: 'typed', ...(grams !== oldGrams ? { portionGramsBefore: oldGrams, portionGramsAfter: grams } : {}) } });
+    if (name !== oldName){
+      det.name = name;
+      if (currentMealMeta) currentMealMeta.editLog.renameCount += 1;
+      if (!det.count) det.countable = false; // re-learned from the next calculation
+      retypeAfterRename(det, { oldName });
+    }
+    if (grams !== oldGrams){
+      det.detail = { ...(det.detail || {}), portionGrams: grams };
+      setFieldSource(det, 'portionGrams', 'user');
+    }
+    if (typed !== name) det.inputText = typed;
+    closeScenarioChipEdit();
+    recalcExtraFood(det, wasComplete);
+    setScenarioMsg(`已修改：${oldName} → ${name}${gramsText(det)}`);
+    showReportScenario(true);
+  }
+  document.getElementById('scenarioChipSave')?.addEventListener('click', saveScenarioChip);
+  scenarioChipInput?.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing){ e.preventDefault(); saveScenarioChip(); } });
+  document.getElementById('scenarioChipDelete')?.addEventListener('click', () => {
+    const det = scenarioChipDet;
+    if (!det || isSavingMeal || scenarioFoodBusy) return;
+    const name = splitNameConfidence(det.name || '').name;
+    logEvent('scenario_food_deleted', { actor: 'user', target: dishNoOf(det), before: name, after: null, attemptId: nextAttemptId(), detail: { no: det.scenarioNo || null } });
+    if (chatMode) chatExtraDets = chatExtraDets.filter(d => d !== det);
+    else reportExtraDets = reportExtraDets.filter(d => d !== det);
+    (scenarioState() || { added: [] }).added.forEach(a => { if (a.dishId === det.id) a.deleted = true; });
+    if (currentMealMeta) currentMealMeta.editLog.deletedDishes.push({ name, source: det.source || 'scenario', aiName: null });
+    Calorie.forget(det.id);
+    if (reportSelectedId === det.id){ reportSelectedId = null; if (chatMode) updateChatSelection(); }
+    closeScenarioChipEdit();
+    setScenarioMsg(`已刪除：${name}`);
+    showReportScenario(true);
+    if (chatMode) renderChatTotal(); else updateReportDone();
+  });
   // question 1 answered: A picks dishes, B/C start the chat
   function endScenarioQ1(){
     hideReportScenario();
@@ -5118,7 +5271,7 @@
     recordScenarioAnswer(no, hadText ? 'text' : 'none', hadText ? { closedBy: 'button' } : null, 'button');
     st.next += 1;
     if (no === 1){ endScenarioQ1(); return; }
-    if (st.next > SCENARIO_PROMPTS.length) finishReportMeal();
+    if (st.next > SCENARIO_PROMPTS.length){ if (chatMode) finishChatMeal(); else finishReportMeal(); }
     else showReportScenario();
   });
   reportScenarioYes?.addEventListener('click', () => {
@@ -5310,14 +5463,13 @@
       else updateReportDone();
       return;
     }
-    // (teacher 11/27 round 2) the last question: a food sent is its answer —
-    // the meal is saved at once, as after 「沒有，完成」
-    if (no === SCENARIO_PROMPTS.length){
-      st.next += 1;
-      finishReportMeal();
-      return;
-    }
+    // (12/11) the last question too stays on screen after a food is sent:
+    // check the chips, then 「完成」 (all groups; was: saved at once in A)
+    setScenarioMsg(`已補上：${items.map(x => x.name).join('、')}`);
+    reportScenarioInputRow.hidden = true;
     showReportScenario(true);
+    if (chatMode) renderReportExtraChips();
+    else updateReportDone();
   }
   document.getElementById('reportScenarioSubmit')?.addEventListener('click', submitScenarioFood);
   reportScenarioInput?.addEventListener('keydown', e => {
@@ -6220,7 +6372,7 @@
     chatFinishIncomplete = incomplete;
     // (11/01) the scenario questions first; saved after the last
     const st = scenarioState();
-    if (st) askChatScenario(st.next);
+    if (st){ stopChatListening(); showReportScenario(); }
   });
 
   /* B/C scenario questions (11/01): the system posts each question as an AI
