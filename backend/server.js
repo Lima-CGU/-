@@ -706,7 +706,7 @@ app.post('/api/food-words', (req, res) => {
 // tables (by number); nutrition-calc.js does the math. Returns this dish's
 // figures only — never the candidate list or any table.
 app.post('/api/nutrition', async (req, res) => {
-  if (!OPENAI_API_KEY) {
+  if (!OPENAI_API_KEY && await require('./nutrition-estimate').needsAI(req.body).catch(() => true)) {
     return res.status(500).json({ error: '伺服器還沒設定 OPENAI_API_KEY 環境變數,請先在部署平台設定金鑰。' });
   }
   try {

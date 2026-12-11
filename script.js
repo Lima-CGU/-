@@ -369,6 +369,7 @@
   // confirm) and a picked one 1; everything else 1.
   function userActionWeight(e){
     if (e.event === 'message_submitted') return e.source === 'suggestion' ? 1 : 2;
+    if (e.event === 'composite_ratio_set') return 2;
     if (e.event === 'dish_renamed' || e.event === 'scenario_food_edited') return e.detail && e.detail.inputType === 'typed' ? 2 : 1;
     // (11/17) grams typed on the 份量 page: input 1 + confirm 1 (like a typed rename)
     if ((e.event === 'field_set' || e.event === 'field_changed') && e.field === 'portionGrams' && e.detail && e.detail.inputType === 'typed') return 2;
@@ -388,7 +389,8 @@
   // (12/11) scenario_under_dish_selected = tapping a dish (question 1) = 1, like item_selected
   // (12/11) question 2's chips: scenario_food_edited (typed: input + confirm = 2,
   // like a typed rename) / scenario_food_deleted (1, like dish_deleted)
-  const USER_ACTION_EVENTS = ['finish_pressed', 'scenario_answered', 'scenario_under_dish_selected', 'scenario_food_edited', 'scenario_food_deleted', 'dish_reviewed', 'options_next', 'item_selected', 'edit_opened', 'field_set', 'field_changed', 'dish_renamed', 'count_changed', 'dish_added', 'dish_deleted', 'message_submitted'];
+  // (12/11) composite_ratio_set (A, typed / said ratio: input + confirm = 2)
+  const USER_ACTION_EVENTS = ['finish_pressed', 'scenario_answered', 'scenario_under_dish_selected', 'scenario_food_edited', 'scenario_food_deleted', 'composite_ratio_set', 'dish_reviewed', 'options_next', 'item_selected', 'edit_opened', 'field_set', 'field_changed', 'dish_renamed', 'count_changed', 'dish_added', 'dish_deleted', 'message_submitted'];
   // What goes onto the record: events, the new times and userActionCount.
   function taskSummary(){
     const task = currentTask;
@@ -2673,6 +2675,7 @@
           ...(chatMode ? {} : { userReviewed: !!d.userReviewed }),
           notes: [...(d.notes || [])],
           ...(d.count || d.countable ? { count: d.count || null, countUnit: d.countUnit || null, countEdits: d.countEdits || 0, countable: true, ...(chatMode ? { countConfirmed: !!d.countConfirmed } : {}) } : {}),
+          ...savedComposite(d),
           nutrition: savedNutrition(d),
           thumbUrl
         };
@@ -2701,6 +2704,7 @@
         } : {}),
         // calorie result for this dish (match level, matched item, source,
         // numbers, explanation); null when never calculated (Group B for now)
+        ...savedComposite(d),
         nutrition: savedNutrition(d),
         // Group B only: notes from the chat, the AI's original recognition,
         // and the name before a rename made in the chat
@@ -3457,6 +3461,7 @@
         count: Number.isInteger(det.count) && (!chatMode || det.countConfirmed) ? det.count : null,
         countUnit: det.countUnit || null,
         foodType: det.foodType || null,
+        composite: det.composite || null, // (12/11) a ratio the user gave
         group: STUDY_GROUP,
         reason
       }
@@ -4082,6 +4087,107 @@
     return det.reportThumb;
   }
 
+  /* (12/11) 組合菜 (backend/composite-dishes.js): a dish like 炒三色蔬菜 is
+     calculated from its ingredients by a ratio — 1:1:1 (default) until the
+     user gives numbers. A: 「成分：玉米、青豆、紅蘿蔔（1:1:1，預設）」 under the
+     dish + 修改 (type or 🎤). 「玉米比較多」 (no numbers) changes nothing and
+     asks for numbers. B/C: said in the chat (chat.js parses it the same way). */
+  const PictaComposite = window.PictaComposite;
+  function compositeOf(det){
+    const c = PictaComposite && det && PictaComposite.compositeFor(det.name);
+    if (!c) return null;
+    const own = det.composite && PictaComposite.validRatio(det.composite.ratio, c.parts) ? det.composite : null;
+    return { parts: c.parts, ratio: own ? own.ratio.slice() : PictaComposite.defaultRatio(c.parts), ratioSource: own ? own.ratioSource : 'default' };
+  }
+  function savedComposite(d){
+    const c = compositeOf(d);
+    return c ? { composite: c } : {};
+  }
+  const reportComposite = document.getElementById('reportComposite');
+  const reportCompositeRow = document.getElementById('reportCompositeRow');
+  const reportCompositeInput = document.getElementById('reportCompositeInput');
+  const reportCompositeMsg = document.getElementById('reportCompositeMsg');
+  const COMPOSITE_ASK = '請用數字說比例，例如「2:1:1」或「玉米:青豆:紅蘿蔔 2:1:1」。大概幾比幾？';
+  function setCompositeMsg(text){
+    if (!reportCompositeMsg) return;
+    reportCompositeMsg.textContent = text || '';
+    reportCompositeMsg.hidden = !text;
+  }
+  function renderReportComposite(det){
+    if (!reportComposite) return;
+    const c = !chatMode && det && !det.loading ? compositeOf(det) : null;
+    if (!c || reportCompositeDetId !== (det && det.id)){
+      reportCompositeRow.hidden = true;
+      setCompositeMsg('');
+      reportCompositeDetId = det ? det.id : null;
+    }
+    reportComposite.hidden = !c;
+    if (!c) return;
+    document.getElementById('reportCompositeText').textContent =
+      `成分：${c.parts.join('、')}（${c.ratio.join(':')}${c.ratioSource === 'user' ? '' : '，預設'}）`;
+  }
+  var reportCompositeDetId = null;
+  var compositeVoiceUsed = false;
+  document.getElementById('reportCompositeEdit')?.addEventListener('click', () => {
+    const det = selectedReportDet();
+    if (!det || !compositeOf(det)) return;
+    reportCompositeRow.hidden = !reportCompositeRow.hidden;
+    setCompositeMsg('');
+    if (!reportCompositeRow.hidden){
+      logUserAction('composite_ratio_opened', { target: dishNoOf(det) }); // recorded, not counted
+      reportCompositeInput.value = '';
+      compositeVoiceUsed = false;
+      reportCompositeInput.focus();
+    }
+    sizeReportPhotoSlot();
+  });
+  function submitCompositeRatio(){
+    const det = selectedReportDet();
+    const c = det && compositeOf(det);
+    const text = reportCompositeInput.value.trim().slice(0, 30);
+    if (!c || !text) return;
+    const parsed = PictaComposite.parseRatio(text, c.parts);
+    const source = compositeVoiceUsed ? 'voice' : 'typed';
+    if (!parsed || !parsed.ratio){
+      // no numbers (「玉米比較多」) / not a ratio: nothing is guessed
+      logEvent('composite_ratio_unclear', { actor: 'user', target: dishNoOf(det), field: 'compositeRatio', status: 'failed', source, detail: { chars: text.length, vague: !!(parsed && parsed.vague) } });
+      setCompositeMsg(COMPOSITE_ASK);
+      sizeReportPhotoSlot();
+      return;
+    }
+    const before = c.ratio.join(':');
+    const after = parsed.ratio.join(':');
+    const wasComplete = isDishComplete(det);
+    logEvent('composite_ratio_set', { actor: 'user', target: dishNoOf(det), field: 'compositeRatio', before, after, attemptId: nextAttemptId(), source,
+      detail: { inputType: 'typed', parts: c.parts.slice(), sourceBefore: c.ratioSource } });
+    det.composite = { ratio: parsed.ratio.slice(), ratioSource: 'user' };
+    compositeVoiceUsed = false;
+    reportCompositeRow.hidden = true;
+    setCompositeMsg('');
+    renderReportComposite(det);
+    if (isDishComplete(det)) notifyDishDetailComplete(det, wasComplete ? 'changed' : 'completed');
+    sizeReportPhotoSlot();
+  }
+  document.getElementById('reportCompositeOk')?.addEventListener('click', submitCompositeRatio);
+  reportCompositeInput?.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing){ e.preventDefault(); submitCompositeRatio(); } });
+  var compositeRecognition = null;
+  document.getElementById('reportCompositeMic')?.addEventListener('click', e => {
+    const btn = e.currentTarget;
+    if (compositeRecognition){ try { compositeRecognition.abort(); } catch (err){ /* ended */ } compositeRecognition = null; btn.classList.remove('is-listening'); logVoice('voice_stopped', 'composite', { actor: 'user' }); return; }
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor){ logVoice('voice_failed', 'composite', { reason: 'unsupported' }); setCompositeMsg('這個瀏覽器不支援語音輸入，請直接打字'); return; }
+    const rec = new Ctor();
+    rec.lang = 'zh-TW'; rec.interimResults = true; rec.continuous = false;
+    rec.onresult = ev => { let t = ''; for (let i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript; reportCompositeInput.value = t.slice(0, 30); compositeVoiceUsed = true; };
+    rec.onerror = ev => { logVoice('voice_failed', 'composite', { reason: ev.error || 'unknown', task: rec.task }); };
+    rec.onend = () => {
+      if (!rec.loggedEnd){ rec.loggedEnd = true; logVoice('voice_ended', 'composite', { chars: reportCompositeInput.value.length, task: rec.task }); }
+      if (compositeRecognition === rec){ compositeRecognition = null; btn.classList.remove('is-listening'); }
+    };
+    try { rec.start(); rec.task = currentTask; compositeRecognition = rec; btn.classList.add('is-listening'); logVoice('voice_started', 'composite', { actor: 'user' }); }
+    catch (err){ logVoice('voice_failed', 'composite', { reason: 'start-failed' }); setCompositeMsg('語音無法啟動，請直接打字'); }
+  });
+
   function renderReportPanel(){
     const det = selectedReportDet();
     reportEmptyHint.hidden = !!det;
@@ -4097,6 +4203,7 @@
     reportDeleteBtn.disabled = !!det.loading;
     renderReportStep(det);
     renderReportKcal();
+    renderReportComposite(det);
 
     reportDishThumb.removeAttribute('src');
     // an added (not on the photo) dish has no crop: no empty image box
@@ -5861,7 +5968,9 @@
       countUnit: d.countUnit || null,
       countable: !!(d.count || d.countable),
       countConfirmed: !!d.countConfirmed,
-      countAsked: !!d.countAsked
+      countAsked: !!d.countAsked,
+      // (12/11) a composite dish's ratio, when the user gave one
+      ...(d.composite ? { composite: { ratio: d.composite.ratio.slice(), ratioSource: d.composite.ratioSource } } : {})
     }));
   }
 
@@ -5996,7 +6105,8 @@
       name: chatDishName(d), category: d.category === 'beverage' ? 'beverage' : 'food',
       // (a list — 調味 — as text, so an unchanged list is not a change)
       ...Object.fromEntries(Object.entries(d.detail || {}).map(([k, v]) => [k, Array.isArray(v) ? v.join('、') : v]).filter(([, v]) => v)),
-      count: d.count || null, notes: (d.notes || []).length
+      count: d.count || null, notes: (d.notes || []).length,
+      ...(d.composite ? { compositeRatio: d.composite.ratio.join(':') } : {})
     });
     const beforeSnaps = new Map(chatAllDets().map(d => [d, snap(d)]));
     const beforeSources = new Map(chatAllDets().map(d => [d, { ...(d.fieldSource || {}) }])); // (11/13) sourceOnly
@@ -6103,6 +6213,15 @@
     const touch = det => { if (det && !touched.includes(det)) touched.push(det); };
     const before = new Map(all.map(d => [d, calorieKey(d)]));
 
+    // (12/11) a composite dish's ratio — only numbers the user said (server-parsed)
+    (data.compositeRatios || []).forEach(c => {
+      const det = byNo(c.no);
+      const comp = det && compositeOf(det);
+      if (!comp || !PictaComposite.validRatio(c.ratio, comp.parts)) return;
+      det.composite = { ratio: c.ratio.slice(), ratioSource: 'user' };
+      det.chatDescribed = true;
+      touch(det);
+    });
     (data.renameDishes || []).forEach(r => {
       const det = byNo(r.no);
       if (!det) return;
@@ -6269,7 +6388,7 @@
   }
   // What the calorie depends on (notes alone never trigger a recalculation)
   // (調味 never changes the calories: left out)
-  const calorieKey = d => JSON.stringify([chatDishName(d), d.category, { ...(d.detail || {}), seasonings: undefined }, d.count || null, !!d.countConfirmed]);
+  const calorieKey = d => JSON.stringify([chatDishName(d), d.category, { ...(d.detail || {}), seasonings: undefined }, d.count || null, !!d.countConfirmed, d.composite ? d.composite.ratio : null]);
 
   chatForm?.addEventListener('submit', e => {
     e.preventDefault();

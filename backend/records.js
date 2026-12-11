@@ -276,7 +276,10 @@ const CSV_COLUMNS = [
   'portionGrams', 'portionGramsSource', 'portionGramsUsed', 'inputText',
   // (12/11) appended: a food added at scenario question 1 — the number / name of
   // the dish it is under (in this record; empty if that dish was deleted)
-  'underDish', 'underDishName'
+  'underDish', 'underDishName',
+  // (12/11) appended: a composite dish (炒三色蔬菜): its ingredients, the ratio
+  // used and where it came from (default = 1:1:… / user = numbers the user gave)
+  'compositeParts', 'compositeRatio', 'compositeRatioSource'
 ];
 
 function csvCell(v){
@@ -365,7 +368,10 @@ function toCsv(records){
         portionGramsUsed: Number.isInteger(x.portionGrams) && n.status === 'ok' ? !!n.portionGramsUsed : null,
         inputText: d.inputText || null,
         underDish: Number.isInteger(d.underDish) ? d.underDish : null,
-        underDishName: d.underDishName || null
+        underDishName: d.underDishName || null,
+        compositeParts: isObj(d.composite) && Array.isArray(d.composite.parts) ? d.composite.parts.join('、') : null,
+        compositeRatio: isObj(d.composite) && Array.isArray(d.composite.ratio) ? d.composite.ratio.join(':') : null,
+        compositeRatioSource: isObj(d.composite) ? d.composite.ratioSource || null : null
       } : meal;
       rows.push(CSV_COLUMNS.map(k => csvCell(row[k])).join(','));
     });

@@ -219,6 +219,19 @@ photo-upload-site/
 
 `/api/recognize`(單一裁切區域、改菜名的候選)和 `/api/chat` 沒有改。
 
+## 組合菜依比例計算(12/11,三組共用)
+
+問題:「炒三色蔬菜」資料庫裡沒有這道菜,就算填了 12 克也顯示「無法估算」。
+
+- 清單:`backend/composite-dishes.js` 的 `COMPOSITE_DISHES`(只放公開常識,**絕對不放老師的 1000 筆資料**)。目前只有:三色豆、三色蔬菜、炒三色豆、炒三色蔬菜 = 玉米、青豆、紅蘿蔔。
+- **新增一道組合菜**:在 `COMPOSITE_DISHES` 加一行 `{ names: ['菜名', '別名'…], parts: ['食材1', '食材2', …] }`(菜名要跟畫面上的菜名完全一樣,不含信心度;食材名稱要能在食物資料裡找到有公克基準的品項,可先用 `node -e "console.log(require('./backend/nutrition-db').searchFoods('食材'))"` 確認),再在 `backend/scripts/test-composite-1211.js` 補一個測試。前端(`index.html` 載入同一個檔)不需要另外改。
+- 計算順序(`nutrition-estimate.js` `compositeCase` / `estimateComposite`,不問 AI):資料庫有這道菜本身(完全符合)→ 照原本方式算;沒有、但在清單裡 → 總克數(受試者說的克數,否則食物類型 × 尺寸的份量表)依比例分給各食材,每樣食材用資料庫第一個有公克基準的品項(老師的資料或衛福部 TFND)各自計算再加總;用油(依整道菜的烹調方式)與加鹽只算一次。回傳 `match: 'composite'`、`composite { parts, ratio, ratioSource, totalGrams, items }`,公式例如「玉米 4g 4 kcal ＋ 青豆 4g 4 kcal ＋ 紅蘿蔔 4g 1 kcal ＋ 用油 1 茶匙 45 kcal」。熱量只給受試者參考,不列入研究結果。
+- 比例:沒說就平分(1:1:1,`ratioSource: 'default'`)。有數字(「2:1:1」「玉米:青豆:紅蘿蔔 2:1:1」「二比一比一」「玉米2青豆1紅蘿蔔1」)→ 直接套用,`ratioSource: 'user'`。「玉米比較多」這種沒有數字的說法 → **不猜**,比例不變,請受試者用數字說(「大概幾比幾？」)。每個數字 1–20。
+- A 組:菜名下方「成分：玉米、青豆、紅蘿蔔（1:1:1，預設）」+「修改」(打字或 🎤)。事件 `composite_ratio_opened`(只記錄)、`composite_ratio_set`(user,before/after = 「1:1:1」/「2:1:1」,算 2 次 = 輸入 + 確定,跟打字改菜名一樣)、`composite_ratio_unclear`(status failed,只記錄,不計次)。
+- B/C 組:在對話中說。比例由**伺服器**依使用者這句話的數字決定(`chat.js` `applyCompositeRatio`,對象 = 選取的菜 → 最近談到的菜 → 唯一被提到成分的組合菜 → 唯一的組合菜),AI 不能自己填;沒有數字時伺服器把回覆換成「請用數字說比例…大概幾比幾？」(`isClarification`)。前端 `compositeRatios` → `record_updated` 的 `compositeRatio`。
+- 紀錄:每道組合菜存 `composite { parts, ratio, ratioSource }`(+ 熱量結果裡的 `composite`);CSV 最後新增 `compositeParts`、`compositeRatio`、`compositeRatioSource`。
+- 測試:`node backend/scripts/test-composite-1211.js`。
+
 ## 可數食物的數量(A、B 組)
 
 - 辨識時 AI 只替「本來就是一個一個吃」的菜(雞腿、雞翅、炸雞塊、帶骨排骨、整顆雞蛋、水餃、煎餃、包子、壽司、蝦、整根香蕉)回報照片上的數量和單位(隻、顆、個、片、根、塊、粒、條),標籤顯示成「滷雞腿 ×9」。炒麵、青菜、白飯、湯,以及切成一口大小的肉丁、豆腐丁、切片水果、蛋的切塊不會有數量(見上方「菜色辨識規則」)。

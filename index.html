@@ -200,6 +200,21 @@
               <button type="button" class="btn report-delete-yes" id="reportDeleteYes">刪除</button>
             </div>
             <div class="kcal-explain" id="reportKcalExplain" hidden></div>
+            <!-- (12/11) a composite dish (炒三色蔬菜): its ingredients and ratio, 修改 = type or say 2:1:1 -->
+            <div class="report-composite" id="reportComposite" hidden>
+              <div class="report-composite-line">
+                <span class="report-composite-text" id="reportCompositeText"></span>
+                <button type="button" class="report-other-btn" id="reportCompositeEdit">修改</button>
+              </div>
+              <div class="report-season-other report-composite-row" id="reportCompositeRow" hidden>
+                <input type="text" class="report-season-input" id="reportCompositeInput" maxlength="30" placeholder="例如 2:1:1" aria-label="輸入比例,例如 2:1:1">
+                <button type="button" class="report-voice-btn scenario-mic-btn" id="reportCompositeMic" aria-label="用說的">
+                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M6 11a6 6 0 0 0 12 0M12 17v3M9 20h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+                </button>
+                <button type="button" class="btn btn-primary report-season-add" id="reportCompositeOk">確定</button>
+              </div>
+              <p class="report-grams-msg" id="reportCompositeMsg" role="alert" hidden></p>
+            </div>
             <!-- Group A: one field per page (份量 → 數量 → 容器 → 烹調 → 糖 → 鹽,
                  fields that don't apply to the food type are skipped) -->
             <div class="report-step" id="reportStep">
@@ -477,6 +492,7 @@
 
 <!-- field options / food-type presets: the same file the backend uses -->
 <script src="backend/field-defaults.js"></script>
+<script src="backend/composite-dishes.js"></script>
 <script src="voice-match.js"></script>
 <script src="calorie.js"></script>
 <script src="sync.js"></script>

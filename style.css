@@ -2709,3 +2709,9 @@ body.candidate-sheet-open .toast{
 .screen-report.report-scenario-on .report-add-dish-btn{ display: none; }
 .screen-report.report-chat .report-scenario{ flex: 0 0 auto; }
 .report-extra-chip.is-active{ box-shadow: 0 0 0 3px var(--purple-tint, #e7e0ff); }
+/* (12/11) 組合菜: 「成分：玉米、青豆、紅蘿蔔（1:1:1，預設）」 + 修改 under the dish name */
+.report-composite{ display: flex; flex-direction: column; gap: 6px; margin: 4px 0 2px; }
+.report-composite[hidden], .report-composite-row[hidden]{ display: none; }
+.report-composite-line{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.report-composite-text{ font-size: 13px; font-weight: 600; color: var(--ink-soft); overflow-wrap: anywhere; }
+.report-composite-line .report-other-btn{ padding: 4px 12px; }
