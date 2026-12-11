@@ -102,6 +102,18 @@ t('grams / letters: the piece is kept for parseGrams (鴨肉180克)', () => {
   assert.deepStrictEqual(names(run('鴨肉180克')), ['鴨肉180克']);
 });
 
+// ---------- review fixes ----------
+t('a cooking word with no cooking method (燜 / 拌 / 燒 / 熏) keeps the piece whole', () => {
+  ['燜南瓜排骨', '拌小黃瓜豆干', '燒茄子豆腐', '熏雞肉豆干'].forEach(w => assert.deepStrictEqual(names(run(w)), [w], w));
+});
+t('everyday one-dish names stay whole (起司蛋餅, 火腿蛋餅, 雞肉沙拉)', () => {
+  ['起司蛋餅', '火腿蛋餅', '雞肉沙拉'].forEach(w => assert.deepStrictEqual(names(run(w)), [w], w));
+});
+t('鹹酥雞 is not changed to 鹹樹雞', () => {
+  assert.strictEqual(fixer.fix('鹹酥雞').text, '鹹酥雞');
+  assert.deepStrictEqual(names(run('鹹酥雞')), ['鹹酥雞']);
+});
+
 // ---------- unmatched ----------
 t('a part not in the DB: the piece is kept as typed + reported', () => {
   const r = run('雞腿阿嬤菜');
@@ -159,6 +171,10 @@ async function endpoint(){
     const b = await post({ text: '醬燒肉塊上有薑絲下方有滷蛋', split: true });
     const c = await post({ text: '雞腿阿嬤菜', split: true });
     const d = await post({ text: '炒玉米青豆紅羅波' }); // B/C: no split asked -> no split in the answer
+    const many = await post({ text: '玉米青豆'.repeat(10), split: true });
+    const big = await fetch(base + '/api/food-words', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: '雞'.repeat(3000) }) });
+    let burst = 0;
+    for (let i = 0; i < 60; i++){ const r = await fetch(base + '/api/food-words', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: '白飯', split: true }) }); if (r.status === 429) burst += 1; }
     const at = (name, fn) => { try { fn(); console.log('ok  ', name); } catch (e){ fails += 1; console.log('FAIL', name, '-', e.message); } };
     at('endpoint split: fixed first, then split, cooking 炒', () => {
       assert.strictEqual(a.text, '炒玉米青豆紅蘿蔔');
@@ -173,6 +189,11 @@ async function endpoint(){
       assert.ok(!('foods' in d) && !('pieces' in d));
       assert.strictEqual(d.text, '炒玉米青豆紅蘿蔔');
     });
+    at('endpoint split: at most 10 foods, else the pieces stay whole', () => {
+      assert.ok(many.foods.length <= 10, String(many.foods.length));
+    });
+    at('endpoint: a body over 4 KB is refused (413)', () => assert.strictEqual(big.status, 413));
+    at('endpoint: split requests are limited to 60 per minute per IP', () => assert.ok(burst > 0, 'no 429 after 60+ split requests'));
   } finally { srv.kill(); }
 }
 

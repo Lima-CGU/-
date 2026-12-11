@@ -21,6 +21,9 @@ const fieldDefaults = require('./field-defaults');
 // (used by the admin wrong-password limit)
 app.set('trust proxy', 1);
 
+// (review 11/27) /api/food-words takes a short text only: its own small body
+// limit, parsed before the general one (which then skips the parsed body)
+app.use('/api/food-words', express.json({ limit: '4kb' }));
 // 前端傳來的是完整照片的 base64,體積可能較大,把上限調高一點
 app.use(express.json({ limit: '15mb' }));
 
@@ -640,6 +643,10 @@ function getFoodPinyinFixer(){
 // (one classroom may share one Wi-Fi address, so the limit is generous)
 const FOOD_WORDS_PER_MIN = 300;
 const foodWordsHits = new Map();
+const FOOD_SPLIT_PER_MIN = 60;      // split requests (Group A rename / scenario box)
+const FOOD_SPLIT_MAX_CHARS = 80;
+const FOOD_SPLIT_MAX_FOODS = 10;
+const foodSplitHits = new Map();
 app.post('/api/food-words', (req, res) => {
   const now = Date.now();
   const ip = req.ip || 'unknown';
@@ -647,11 +654,19 @@ app.post('/api/food-words', (req, res) => {
   if (!hit || now - hit.start > 60000) foodWordsHits.set(ip, { start: now, n: 1 });
   else if (++hit.n > FOOD_WORDS_PER_MIN) return res.status(429).json({ error: 'too many requests' });
   if (foodWordsHits.size > 5000) for (const [k, v] of foodWordsHits) if (now - v.start > 60000) foodWordsHits.delete(k);
-  const text = typeof (req.body && req.body.text) === 'string' ? req.body.text.slice(0, 500) : '';
   // (11/27 round 2) split: true (Group A rename / scenario box only) — after the
   // pinyin fix, split at connectors / position words (field-defaults splitFoods),
   // then each piece by the longest dictionary match. B/C never ask for it.
+  // (review) a split text is short (the boxes hold 40 / 30 characters) and has its
+  // own lower limit: each answer tells which words are known
   const wantSplit = !!(req.body && req.body.split === true);
+  if (wantSplit){
+    const s = foodSplitHits.get(ip);
+    if (!s || now - s.start > 60000) foodSplitHits.set(ip, { start: now, n: 1 });
+    else if (++s.n > FOOD_SPLIT_PER_MIN) return res.status(429).json({ error: 'too many requests' });
+    if (foodSplitHits.size > 5000) for (const [k, v] of foodSplitHits) if (now - v.start > 60000) foodSplitHits.delete(k);
+  }
+  const text = typeof (req.body && req.body.text) === 'string' ? req.body.text.slice(0, wantSplit ? FOOD_SPLIT_MAX_CHARS : 500) : '';
   if (!text.trim()) return res.json({ text, changed: false, fixes: [], ...(wantSplit ? { foods: [], pieces: [] } : {}) });
   try {
     const fixer = getFoodPinyinFixer();
@@ -659,10 +674,17 @@ app.post('/api/food-words', (req, res) => {
     const out = { text: r.text, changed: r.changed, fixes: r.fixes.map(f => ({ from: f.from, to: f.to })) };
     if (wantSplit){
       // pieces: each connector piece with how it was read (foods / unmatched parts)
-      out.pieces = fieldDefaults.splitFoods(r.text).map(piece => {
+      // (review) at most FOOD_SPLIT_MAX_FOODS foods: more pieces -> the text as one
+      // food; more foods after the dictionary split -> the pieces kept whole
+      let parts = fieldDefaults.splitFoods(r.text);
+      if (parts.length > FOOD_SPLIT_MAX_FOODS) parts = [r.text.trim()];
+      out.pieces = parts.map(piece => {
         const sg = fixer.segment(piece);
         return { piece, foods: sg.foods.map(f => ({ name: f.name, cooking: f.cooking || null })), split: sg.split, unmatched: sg.unmatched };
       });
+      if (out.pieces.reduce((n, p) => n + p.foods.length, 0) > FOOD_SPLIT_MAX_FOODS){
+        out.pieces = out.pieces.map(p => ({ piece: p.piece, foods: [{ name: p.piece, cooking: null }], split: false, unmatched: p.unmatched, capped: true }));
+      }
       out.foods = out.pieces.flatMap(x => x.foods);
     }
     res.json(out);

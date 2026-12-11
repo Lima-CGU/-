@@ -25,6 +25,7 @@
 'use strict';
 
 const { pinyin } = require('pinyin-pro');
+const fieldDefaults = require('./field-defaults');
 
 // cooking methods (the teacher's list + the app's options of 2+ characters)
 const COOKING_WORDS = [
@@ -83,7 +84,12 @@ const COMMON_DISHES = [
   '番茄炒蛋', '蕃茄炒蛋', '三杯雞', '滷肉飯', '魯肉飯', '雞肉飯', '和風沙拉', '宮保雞丁', '麻婆豆腐', '糖醋排骨',
   '糖醋里肌', '蔥爆牛肉', '青椒肉絲', '螞蟻上樹', '炒米粉', '炒青菜', '燙青菜', '蛋炒飯', '肉燥飯', '控肉飯',
   '排骨飯', '雞腿飯', '牛肉麵', '陽春麵', '酸辣湯', '玉米濃湯', '蛋花湯', '味噌湯', '貢丸湯', '紫菜湯',
-  '蚵仔煎', '蘿蔔糕', '蔥油餅', '蛋餅', '飯糰', '水煎包', '小籠包', '鍋貼', '肉圓', '筒仔米糕'
+  '蚵仔煎', '蘿蔔糕', '蔥油餅', '蛋餅', '飯糰', '水煎包', '小籠包', '鍋貼', '肉圓', '筒仔米糕',
+  // (review) everyday 「ingredient + dish」 names that are one food, and 鹹酥雞 (not 鹹樹雞)
+  '起司蛋餅', '火腿蛋餅', '玉米蛋餅', '鮪魚蛋餅', '培根蛋餅', '肉鬆蛋餅', '蔬菜蛋餅',
+  '雞肉沙拉', '鮪魚沙拉', '鮭魚沙拉', '雞胸沙拉', '蔬菜沙拉', '水果沙拉', '馬鈴薯沙拉', '凱薩沙拉',
+  '鮪魚飯糰', '肉鬆飯糰', '火腿三明治', '鮪魚三明治', '雞肉三明治', '總匯三明治',
+  '鹹酥雞', '鹽酥雞', '雞排', '炸雞排', '豬排飯', '咖哩飯', '蛋包飯', '燴飯', '炒烏龍麵'
 ];
 // one-character foods (a piece with one of these is never split: 三杯雞, 番茄蛋)
 const SINGLE_FOODS = new Set([...'雞鴨鵝魚蝦蟹肉蛋飯麵粥湯菜豆米餅糕'] );
@@ -126,7 +132,7 @@ function createFixer(words, extraKeep, extraDishes){
   for (const name of words || []) wordsFromName(name).forEach(add);
   COOKING_WORDS.concat(SEASONING_WORDS, INGREDIENT_WORDS).forEach(add);
   // protected / everyday words: never replaced (they are not targets either)
-  const keep = new Set(PROTECTED_WORDS.concat(COMMON_WORDS, OPTION_WORDS, extraKeep || []));
+  const keep = new Set(PROTECTED_WORDS.concat(COMMON_WORDS, OPTION_WORDS, COMMON_DISHES, extraKeep || []));
 
   function fix(text){
     const raw = String(text || '');
@@ -233,6 +239,9 @@ function createFixer(words, extraKeep, extraDishes){
     });
     if (unmatched.length) return { foods: whole, split: false, unmatched };
     const lead = tokens[0].kind === 'cook' ? tokens[0].text : null;
+    // (review) a cooking word with no cooking method in the app (燜 / 拌 / 燒 / 熏):
+    // splitting would lose it — the piece stays whole
+    if (lead && !fieldDefaults.cookingFromName(lead, 'food')) return { foods: whole, split: false, unmatched: [] };
     const rest = lead ? tokens.slice(1) : tokens;
     const ok = rest.length >= 2
       && rest.every(t => t.kind === 'food' && [...t.text].length >= 2)

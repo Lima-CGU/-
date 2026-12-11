@@ -2068,7 +2068,7 @@
       ctrls.forEach(el => { el.disabled = true; });
       candidateLoading.textContent = '整理中…';
       candidateLoading.hidden = false;
-      try { prep = await prepare(typedRaw.slice(0, 500)); }
+      try { prep = await prepare(typedRaw.slice(0, 80)); }
       catch (err){ prep = null; }
       finally {
         candidateBusy = false;
@@ -4436,11 +4436,11 @@
   // the server's split, checked: every piece / food / cooking word is text
   // that is really in the (fixed) sentence; anything odd -> null (local split)
   function cleanSplitPieces(list, text){
-    if (!Array.isArray(list) || !list.length || list.length > 20) return null;
+    if (!Array.isArray(list) || !list.length || list.length > MAX_SPLIT_FOODS) return null;
     const str = (v, max) => typeof v === 'string' && v.trim() && v.length <= max && text.includes(v.trim());
     const out = [];
     for (const p of list){
-      if (!p || !str(p.piece, 500) || !Array.isArray(p.foods) || !p.foods.length || p.foods.length > 20) return null;
+      if (!p || !str(p.piece, 500) || !Array.isArray(p.foods) || !p.foods.length || p.foods.length > MAX_SPLIT_FOODS) return null;
       const foods = [];
       for (const f of p.foods){
         if (!f || !str(f.name, 500)) return null;
@@ -4451,6 +4451,8 @@
       const unmatched = Array.isArray(p.unmatched) ? p.unmatched.filter(u => str(u, 500)).map(u => u.trim()).slice(0, 10) : [];
       out.push({ piece: p.piece.trim(), foods, split: foods.length > 1, unmatched });
     }
+    // (review) one text is at most MAX_SPLIT_FOODS foods (the server caps it too)
+    if (out.reduce((n, p) => n + p.foods.length, 0) > MAX_SPLIT_FOODS) return null;
     return out;
   }
   /* (teacher 11/27 round 2) Group A rename + scenario food box: a typed text
@@ -4460,12 +4462,20 @@
      loaded — 炒玉米青豆紅蘿蔔 -> 玉米 / 青豆 / 紅蘿蔔, cooking 炒). Server slow /
      down -> ① table only and ② here (no ③).
      -> fixFoodText's result + foods: [{ name, cooking }], pieces, dictionary (③ ran) */
+  const MAX_SPLIT_FOODS = 10;   // (review) foods from one typed text
+  const MAX_MEAL_DISHES = 40;   // (review) photo + added dishes (records.js takes ≤ 60)
   async function prepareFoodInput(text){
-    const food = await fixFoodText(text, { foodInput: true, split: true });
+    const food = await fixFoodText(String(text || '').slice(0, 80), { foodInput: true, split: true });
     let pieces = food.pieces;
     const dictionary = !!pieces;
     if (!pieces) pieces = FIELD_DEFAULTS.splitFoods(food.text).map(piece => ({ piece, foods: [{ name: piece, cooking: null }], split: false, unmatched: [] }));
     if (!pieces.length) pieces = [{ piece: food.text, foods: [{ name: food.text, cooking: null }], split: false, unmatched: [] }];
+    // (review) too many foods for one text, or for the meal: fewer pieces —
+    // first the dictionary split is undone, then the text is one food
+    const room = Math.max(1, MAX_MEAL_DISHES - currentDetections.length - reportExtraDets.length);
+    const limit = Math.min(MAX_SPLIT_FOODS, room);
+    if (pieces.reduce((n, p) => n + p.foods.length, 0) > limit) pieces = pieces.map(p => ({ ...p, foods: [{ name: p.piece, cooking: null }], split: false }));
+    if (pieces.length > limit) pieces = [{ piece: food.text, foods: [{ name: food.text, cooking: null }], split: false, unmatched: [] }];
     return { ...food, pieces, dictionary, foods: pieces.flatMap(p => p.foods) };
   }
   /* Events of one prepared text (system, not counted): homophone_corrected /
@@ -4654,8 +4664,9 @@
         if (renamed && !target.count) target.countable = false; // re-learned from the next calculation
         // a new name may mean another food type (蘋果 → 炒飯): its fields follow
         if (renamed) retypeAfterRename(target, { oldName: splitNameConfidence(nameBefore || '').name });
-        // (round 2) 「炒玉米青豆」: 炒 is the cooking of 玉米 (this dish) too
-        if (renamed && foods[0] && foods[0].cooking) applySplitCooking(target, foods[0].cooking, dishNoOf(target));
+        // (round 2) 「炒玉米青豆」: 炒 is the cooking of 玉米 (this dish) too —
+        // also when 玉米 was already its name (review)
+        if (foods[0] && foods[0].cooking) applySplitCooking(target, foods[0].cooking, dishNoOf(target));
         // a category switch (food <-> beverage) swaps the cooking options;
         // drop a cooking method the new list doesn't have
         if (target.category !== prevCategory && target.detail && target.detail.cookingMethod){
@@ -4923,7 +4934,8 @@
   reportExtraChips?.addEventListener('click', e => {
     const chip = e.target.closest('.report-extra-chip');
     const det = chip && reportExtraDets.find(d => d.id === chip.dataset.id);
-    if (!det || isSavingMeal) return;
+    // (review) not while a typed food is being checked (it would be dropped)
+    if (!det || isSavingMeal || scenarioFoodBusy) return;
     if (reportScenarioOn){
       hideReportScenario();
       reportEmptyHint.textContent = '修改完請再按下方的「完成」';
