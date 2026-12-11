@@ -659,11 +659,13 @@ app.post('/api/food-words', (req, res) => {
   // then each piece by the longest dictionary match. B/C never ask for it.
   // (review) a split text is short (the boxes hold 40 / 30 characters) and has its
   // own lower limit: each answer tells which words are known
-  const wantSplit = !!(req.body && req.body.split === true);
+  // (review round 2) over the split limit: only the split is skipped — the pinyin
+  // fix still runs, like for Groups B/C (the app then splits at connectors only)
+  let wantSplit = !!(req.body && req.body.split === true);
   if (wantSplit){
     const s = foodSplitHits.get(ip);
     if (!s || now - s.start > 60000) foodSplitHits.set(ip, { start: now, n: 1 });
-    else if (++s.n > FOOD_SPLIT_PER_MIN) return res.status(429).json({ error: 'too many requests' });
+    else if (++s.n > FOOD_SPLIT_PER_MIN) wantSplit = false;
     if (foodSplitHits.size > 5000) for (const [k, v] of foodSplitHits) if (now - v.start > 60000) foodSplitHits.delete(k);
   }
   const text = typeof (req.body && req.body.text) === 'string' ? req.body.text.slice(0, wantSplit ? FOOD_SPLIT_MAX_CHARS : 500) : '';
@@ -677,13 +679,19 @@ app.post('/api/food-words', (req, res) => {
       // (review) at most FOOD_SPLIT_MAX_FOODS foods: more pieces -> the text as one
       // food; more foods after the dictionary split -> the pieces kept whole
       let parts = fieldDefaults.splitFoods(r.text);
-      if (parts.length > FOOD_SPLIT_MAX_FOODS) parts = [r.text.trim()];
+      if (parts.length > FOOD_SPLIT_MAX_FOODS){
+        // too many pieces: the text as one food — not read by the dictionary
+        // (its connectors would count as unmatched parts)
+        out.pieces = [{ piece: r.text.trim(), foods: [{ name: r.text.trim(), cooking: null }], split: false, unmatched: [], capped: true }];
+        out.foods = out.pieces[0].foods;
+        return res.json(out);
+      }
       out.pieces = parts.map(piece => {
         const sg = fixer.segment(piece);
         return { piece, foods: sg.foods.map(f => ({ name: f.name, cooking: f.cooking || null })), split: sg.split, unmatched: sg.unmatched };
       });
       if (out.pieces.reduce((n, p) => n + p.foods.length, 0) > FOOD_SPLIT_MAX_FOODS){
-        out.pieces = out.pieces.map(p => ({ piece: p.piece, foods: [{ name: p.piece, cooking: null }], split: false, unmatched: p.unmatched, capped: true }));
+        out.pieces = out.pieces.map(p => ({ piece: p.piece, foods: [{ name: p.piece, cooking: null }], split: false, unmatched: [], capped: true }));
       }
       out.foods = out.pieces.flatMap(x => x.foods);
     }

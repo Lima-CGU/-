@@ -4449,7 +4449,7 @@
         foods.push({ name: f.name.trim(), cooking });
       }
       const unmatched = Array.isArray(p.unmatched) ? p.unmatched.filter(u => str(u, 500)).map(u => u.trim()).slice(0, 10) : [];
-      out.push({ piece: p.piece.trim(), foods, split: foods.length > 1, unmatched });
+      out.push({ piece: p.piece.trim(), foods, split: foods.length > 1, unmatched, ...(p.capped === true ? { capped: true } : {}) });
     }
     // (review) one text is at most MAX_SPLIT_FOODS foods (the server caps it too)
     if (out.reduce((n, p) => n + p.foods.length, 0) > MAX_SPLIT_FOODS) return null;
@@ -4464,7 +4464,8 @@
      -> fixFoodText's result + foods: [{ name, cooking }], pieces, dictionary (③ ran) */
   const MAX_SPLIT_FOODS = 10;   // (review) foods from one typed text
   const MAX_MEAL_DISHES = 40;   // (review) photo + added dishes (records.js takes ≤ 60)
-  async function prepareFoodInput(text){
+  // opts.renaming: the first food replaces a name (it is not one more dish)
+  async function prepareFoodInput(text, opts = {}){
     const food = await fixFoodText(String(text || '').slice(0, 80), { foodInput: true, split: true });
     let pieces = food.pieces;
     const dictionary = !!pieces;
@@ -4472,10 +4473,10 @@
     if (!pieces.length) pieces = [{ piece: food.text, foods: [{ name: food.text, cooking: null }], split: false, unmatched: [] }];
     // (review) too many foods for one text, or for the meal: fewer pieces —
     // first the dictionary split is undone, then the text is one food
-    const room = Math.max(1, MAX_MEAL_DISHES - currentDetections.length - reportExtraDets.length);
+    const room = Math.max(1, MAX_MEAL_DISHES - currentDetections.length - reportExtraDets.length + (opts.renaming ? 1 : 0));
     const limit = Math.min(MAX_SPLIT_FOODS, room);
-    if (pieces.reduce((n, p) => n + p.foods.length, 0) > limit) pieces = pieces.map(p => ({ ...p, foods: [{ name: p.piece, cooking: null }], split: false }));
-    if (pieces.length > limit) pieces = [{ piece: food.text, foods: [{ name: food.text, cooking: null }], split: false, unmatched: [] }];
+    if (pieces.reduce((n, p) => n + p.foods.length, 0) > limit) pieces = pieces.map(p => ({ ...p, foods: [{ name: p.piece, cooking: null }], split: false, unmatched: [], capped: true }));
+    if (pieces.length > limit) pieces = [{ piece: food.text, foods: [{ name: food.text, cooking: null }], split: false, unmatched: [], capped: true }];
     return { ...food, pieces, dictionary, foods: pieces.flatMap(p => p.foods) };
   }
   /* Events of one prepared text (system, not counted): homophone_corrected /
@@ -4490,7 +4491,7 @@
       text: typed, ...(prep.text !== typed ? { fixedText: prep.text } : {}),
       foods: prep.foods.map(f => ({ name: f.name, ...(f.cooking ? { cooking: f.cooking } : {}) })),
       by: prep.pieces.length > 1 && prep.pieces.some(p => p.split) ? 'both' : prep.pieces.length > 1 ? 'separator' : 'dictionary',
-      dictionary: prep.dictionary, input } });
+      dictionary: prep.dictionary, ...(prep.pieces.some(p => p.capped) ? { capped: true } : {}), input } });
     prep.pieces.filter(p => p.unmatched.length).forEach(p => logEvent('food_split_unmatched', { ...base, field: 'text', before: typed, after: p.piece, status: 'failed', detail: {
       text: typed, ...(prep.text !== typed ? { fixedText: prep.text } : {}), piece: p.piece, unmatched: p.unmatched, input } }));
   }
@@ -4627,7 +4628,7 @@
       allowCustom: true,
       loading: false,
       // (round 2) ① homophones ② connectors / position words ③ longest dictionary match
-      prepare: prepareFoodInput,
+      prepare: text => prepareFoodInput(text, { renaming: true }),
       onConfirm(target, prevCategory, how){
         // (11/27) a whole sentence typed as the name (「醬燒肉塊上有薑絲下方有滷蛋」):
         // the first food is this dish's name (set by the sheet), the others are
@@ -5032,6 +5033,7 @@
     const method = FIELD_DEFAULTS.cookingFromName(word, det.category === 'beverage' ? 'beverage' : 'food');
     if (!method || !dishFields(det).includes('cookingMethod')) return;
     if (det.fieldSource && det.fieldSource.cookingMethod === 'user') return;
+    if (det.detail && det.detail.cookingMethod === method) return; // already that (no extra event)
     if (!FOOD_COOKING_METHODS.some(m => m.value === method)) return;
     det.detail = { ...(det.detail || {}), cookingMethod: method };
     setFieldSource(det, 'cookingMethod', 'default');

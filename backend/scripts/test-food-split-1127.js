@@ -173,8 +173,14 @@ async function endpoint(){
     const d = await post({ text: '炒玉米青豆紅羅波' }); // B/C: no split asked -> no split in the answer
     const many = await post({ text: '玉米青豆'.repeat(10), split: true });
     const big = await fetch(base + '/api/food-words', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: '雞'.repeat(3000) }) });
-    let burst = 0;
-    for (let i = 0; i < 60; i++){ const r = await fetch(base + '/api/food-words', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: '白飯', split: true }) }); if (r.status === 429) burst += 1; }
+    const tooMany = await post({ text: Array(12).fill('白飯').join('和'), split: true });
+    const burst = { total: 0, noSplit: 0, fixed: 0 };
+    for (let i = 0; i < 60; i++){
+      const r = await post({ text: '紅羅波', split: true });
+      burst.total += 1;
+      if (!('pieces' in r)) burst.noSplit += 1;
+      if (r.text === '紅蘿蔔') burst.fixed += 1;
+    }
     const at = (name, fn) => { try { fn(); console.log('ok  ', name); } catch (e){ fails += 1; console.log('FAIL', name, '-', e.message); } };
     at('endpoint split: fixed first, then split, cooking 炒', () => {
       assert.strictEqual(a.text, '炒玉米青豆紅蘿蔔');
@@ -193,7 +199,12 @@ async function endpoint(){
       assert.ok(many.foods.length <= 10, String(many.foods.length));
     });
     at('endpoint: a body over 4 KB is refused (413)', () => assert.strictEqual(big.status, 413));
-    at('endpoint: split requests are limited to 60 per minute per IP', () => assert.ok(burst > 0, 'no 429 after 60+ split requests'));
+    at('endpoint: over 60 split requests per minute -> the split is skipped, the pinyin fix stays', () => assert.ok(burst.noSplit > 0 && burst.fixed === burst.total, JSON.stringify(burst)));
+    at('endpoint: more than 10 pieces -> one food, no unmatched parts, capped', () => {
+      assert.deepStrictEqual(tooMany.foods.length, 1);
+      assert.deepStrictEqual(tooMany.pieces[0].unmatched, []);
+      assert.strictEqual(tooMany.pieces[0].capped, true);
+    });
   } finally { srv.kill(); }
 }
 
