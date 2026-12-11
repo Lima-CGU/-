@@ -2682,7 +2682,7 @@
           // (A: an added food can be walked through to 完成這道菜 too)
           ...(chatMode ? {} : { userReviewed: !!d.userReviewed }),
           // (方案①) A: only 份量 was asked (true) / every page was opened from question 2 (false)
-          ...(!chatMode && d.source === 'scenario' ? { sizeOnlyPages: !d.allSteps } : {}),
+          ...(!chatMode && d.source === 'scenario' ? { sizeOnlyPages: d.userReviewed ? !d.allSteps : null } : {}),
           notes: [...(d.notes || [])],
           ...(d.count || d.countable ? { count: d.count || null, countUnit: d.countUnit || null, countEdits: d.countEdits || 0, countable: true, ...(chatMode ? { countConfirmed: !!d.countConfirmed } : {}) } : {}),
           ...savedComposite(d),
@@ -3321,7 +3321,19 @@
   }
   function reportSteps(det){
     const fields = dishFields(det);
-    if (quickExtra(det)) return STEP_ORDER.filter(f => (f === 'size' ? fields.includes('size') : f === 'count' ? hasCountStep(det) && !Number.isInteger(det.count) : false));
+    if (quickExtra(det)){
+      // 只問份量；數量只在還沒經使用者確認時問（一旦出現就保留，可以調到 2 以上）；
+      // 沒有預設值的欄位（或「還要補充其他欄位」打開的欄位）也要問，否則填不完。
+      const v = det.detail || {};
+      const extra = det.extraFields || [];
+      if (hasCountStep(det) && (!Number.isInteger(det.count) || (det.fieldSource || {}).count !== 'user')) det.askCount = true;
+      return STEP_ORDER.filter(f => (
+        f === 'size' ? fields.includes('size')
+        : f === 'count' ? hasCountStep(det) && !!det.askCount
+        : f === 'seasonings' ? false
+        : fields.includes(f) && (extra.includes(f) || v[f] == null)
+      ));
+    }
     return STEP_ORDER.filter(f => (f === 'count' ? hasCountStep(det) : f === 'seasonings' ? hasSeasonings(det) : fields.includes(f)));
   }
 
@@ -4137,7 +4149,18 @@
     if (fields.includes('salt') && v.salt) parts.push(['鹽', v.salt]);
     const src = det.fieldSource || {};
     const mark = k => (src[{ 烹調: 'cookingMethod', 調味: 'seasonings', 糖: 'sugar', 鹽: 'salt' }[k]] === 'default' ? '（預設）' : '');
-    el.textContent = parts.length ? `其他用預設：${parts.map(([k, x]) => `${k} ${x}${mark(k)}`).join('、')}。要改的話，在最後一題點這樣食物。` : '';
+    el.textContent = '';
+    if (parts.length){
+      el.append('其他用預設：');
+      parts.forEach(([k, x], i) => {
+        if (i) el.append('、');
+        const span = document.createElement('span');
+        span.className = 'nowrap';
+        span.textContent = `${k} ${x}${mark(k)}`;
+        el.append(span);
+      });
+      el.append('。要改的話，在最後一題點這樣食物。');
+    }
     el.hidden = !parts.length;
   }
   function savedComposite(d){
