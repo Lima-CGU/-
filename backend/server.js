@@ -871,6 +871,63 @@ app.get('/api/admin/photo', async (req, res) => {
   }
 });
 
+/* ---------- 多模態版（單一組）: its own collection multi_meals ----------
+   Separate from the three-group study: own save route, own admin routes
+   (behind the same /api/admin guard above), own CSV columns. */
+const multiRecords = require('./multi-records');
+app.post('/api/multi/records', async (req, res) => {
+  try {
+    const out = await multiRecords.saveRecord(studyDb(), req.body);
+    res.json({ ok: true, ...out });
+  } catch (err) {
+    if (err instanceof multiRecords.BadRequest) return res.status(400).json({ ok: false, error: err.message });
+    console.error('[multi] save failed:', err.message);
+    res.status(500).json({ ok: false, error: '紀錄暫時無法寫入,稍後會自動重試。' });
+  }
+});
+function multiFilters(q){
+  return {
+    pid: typeof q.pid === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(q.pid) ? q.pid : null,
+    mealId: typeof q.meal === 'string' && /^[A-Za-z0-9_-]{1,20}$/.test(q.meal) ? q.meal : null
+  };
+}
+app.get('/api/admin/multi/records', async (req, res) => {
+  try {
+    const list = await multiRecords.loadRecords(studyDb(), multiFilters(req.query));
+    res.json({ count: list.length, records: list.map(multiRecords.summarize) });
+  } catch (err) {
+    console.error('[admin multi] list failed:', err.message);
+    res.status(500).json({ error: '讀取失敗。' });
+  }
+});
+app.get('/api/admin/multi/records/:id', async (req, res) => {
+  try {
+    const record = await multiRecords.getRecord(studyDb(), req.params.id);
+    if (!record) return res.status(404).json({ error: '找不到這筆紀錄。' });
+    res.json({ record });
+  } catch (err) {
+    if (err instanceof multiRecords.BadRequest) return res.status(400).json({ error: err.message });
+    console.error('[admin multi] read failed:', err.message);
+    res.status(500).json({ error: '讀取失敗。' });
+  }
+});
+app.get('/api/admin/multi/export', async (req, res) => {
+  try {
+    const list = await multiRecords.loadRecords(studyDb(), multiFilters(req.query));
+    const format = req.query.format;
+    const stamp = new Date().toISOString().slice(0, 10);
+    if (format === 'csv' || format === 'corrections'){
+      res.set('Content-Type', 'text/csv; charset=utf-8');
+      res.set('Content-Disposition', `attachment; filename="pictameal-multi-${format === 'csv' ? 'dishes' : 'corrections'}-${stamp}.csv"`);
+      return res.send(format === 'csv' ? multiRecords.toDishCsv(list) : multiRecords.toCorrectionsCsv(list));
+    }
+    res.json({ exportedAt: new Date().toISOString(), count: list.length, records: list });
+  } catch (err) {
+    console.error('[admin multi] export failed:', err.message);
+    res.status(500).json({ error: '匯出失敗。' });
+  }
+});
+
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`香互後端啟動,監聽 port ${PORT}`);

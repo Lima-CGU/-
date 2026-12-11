@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pictameal-shell-v50';
+const CACHE_NAME = 'pictameal-shell-v51';
 const APP_SHELL = [
   './',
   './index.html',
@@ -68,7 +68,9 @@ self.addEventListener('activate', event => {
 // never run with a newer script.js (or the other way round) — that breaks
 // the page. They come from the cache only when the network fails (offline).
 // Images and icons stay cache-first.
-const NETWORK_FIRST = ['index.html', 'script.js', 'style.css', 'calorie.js', 'sync.js', 'manifest.json', 'sw.js', 'backend/field-defaults.js', 'backend/composite-dishes.js', 'voice-match.js'];
+const NETWORK_FIRST = ['index.html', 'script.js', 'style.css', 'calorie.js', 'sync.js', 'manifest.json', 'sw.js', 'backend/field-defaults.js', 'backend/composite-dishes.js', 'voice-match.js',
+  // 多模態版 (multi.html) — not in APP_SHELL, but never served stale
+  'multi.html', 'multi.js', 'multi.css', 'multi/multi-config.json'];
 function isNetworkFirst(request, url){
   if (request.mode === 'navigate') return true;
   const scope = new URL(self.registration.scope).pathname;
@@ -112,7 +114,7 @@ async function cacheFirst(request){
 }
 
 // The research admin page is never cached nor intercepted (always the network).
-const ADMIN_FILES = ['admin.html', 'admin.js', 'admin.css', 'admin-stats.js'];
+const ADMIN_FILES = ['admin.html', 'admin.js', 'admin.css', 'admin-stats.js', 'admin-multi.html', 'admin-multi.js'];
 function isAdminFile(url){
   const scope = new URL(self.registration.scope).pathname;
   return url.pathname.startsWith(scope) && ADMIN_FILES.includes(url.pathname.slice(scope.length));

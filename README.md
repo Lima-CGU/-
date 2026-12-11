@@ -679,3 +679,44 @@ python3 -m http.server 8000
 
 - **日記彙總頁的熱量/營養素**:目前 Diary 卡片已經可以修改單一菜色的名稱跟份量/烹調方式/糖/鹽,但還沒有熱量或營養素計算(app 裡完全沒有這類資料來源,不打算之後放假數字)
 - **Render 免費方案的休眠問題**:閒置約 15 分鐘後會睡眠,冷啟動時第一次 AI 辨識要多等約 80 秒。目前不升級付費方案,改用:App 一載入就在背景呼叫一次後端 `GET /` 喚醒它(不等待、失敗不顯示、不記事件、不影響計時),並在受試者開始前先用 App 示範練習,或在後台確認「伺服器狀態」是「醒著」(見上方「後台使用說明」)。
+
+## 多模態版（單一組，`?study=multi`）
+
+示範版，與三組研究（A／B／C）完全分開。
+
+- **進入**：`index.html?study=multi`（可加 `&pid=P001&meal=M01`）。index.html 只在有 `study=multi` 時導向 `multi.html`；沒有這個參數時 App 與原本完全相同。
+- **檔案**：`multi.html`、`multi.js`、`multi.css`、`multi/multi-config.json`（示範設定）、`multi/demo-*.svg`（示範插圖）。後台：`admin-multi.html` + `admin-multi.js`（密碼同 `admin.html`）。
+- **資料**：`POST /api/multi/records` → Firestore collection **`multi_meals`**（三組的 `meals`／`photos` 不受影響）。後台 API：`/api/admin/multi/records`、`/api/admin/multi/records/:id`、`/api/admin/multi/export?format=csv|corrections|json`。
+- **流程**：A 開始 → B 選照片（九宮格）→ C 確認照片＋情境卡 → AI 草稿 → D 修正（點食物＝數量面板 ±½、份／個／克／盤；聊天列＝沿用 B/C 的 `/api/chat`）→ 按「完成」後依固定規則最多追問 2 題 → H 存檔紀錄（推測／✓ 確認／已修改）→ 營養摘要。
+- **追問規則**：熱量最高的那一樣，若份量仍是 AI 推測（使用者沒改也沒確認）→ 第 1 題；熱量第二高的同樣規則 → 第 2 題。快速選項：全部（×1，算確認）／大約一半（×½）／少於一半（×⅓，暫定）。
+- **欄位來源**：`ai_inferred`（AI 或預設值補上）、`user_confirmed`（使用者說過或確認，值與 AI 相同）、`user_edited`（使用者改掉 AI 的值）。
+- **修正紀錄**（`record.corrections`，一次一筆）：`at`、`t`（開始後秒數）、`phase`（draft／followup／saved）、`dishNo`、`dishName`、`field`（amount／unit／name／taste／cooking／note／add）、`from` → `to`、`method`（button／typing／voice）、`kind`（edit／confirm／add）、`source`、`voiceTranscript`。
+- **語音**：原始轉錄存在 `chat.messages[].voiceTranscript`（與送給 AI 的 `text` 分開）；打字與語音走同一條路徑（同樣的同音字修正後送給 AI）。
+- **時間**：`times.startedAt`（按「開始記錄」）、`photoPickedAt`、`cardShownAt`、`cardConfirmedAt`、`cardViewSec`、`cardReopens`、`draftAt`、`finishPressedAt`、`savedAt`、`totalSec`、`correctionSec`。
+
+### 正式照片（Study 1）放哪裡 — 不能進 repo
+
+1. 在專案根目錄建立 `multi-private/`（已列在 `.gitignore`，不會被 commit）。
+2. 放照片（JPG/PNG）與 `multi-private/multi-config.json`，格式與 `multi/multi-config.json` 相同：
+   ```json
+   { "demo": false,
+     "photos": [ { "id": "S1-01", "image": "S1-01.jpg", "title": "餐點 1", "card": ["吃了大約一半", "底下藏了高麗菜"] } ] }
+   ```
+   `image` 寫相對於 `multi-private/` 的檔名。標準答案請另存在 `multi-private/`（App 不讀它）。
+3. 用本機伺服器開 `http://localhost:5600/index.html?study=multi&photoset=private&pid=P001`。GitHub Pages 上沒有這個資料夾，所以網站上只會看到示範照片。
+
+### 測試
+
+```bash
+node tests/regression-abc.js http://localhost:5600 > after.json
+```
+
+```bash
+node tests/regression-abc.js --compare tests/regression-abc.baseline.json after.json
+```
+
+```bash
+node tests/multi-e2e.js http://localhost:5600
+```
+
+前兩行證明三組的 userActionCount 與事件序列沒有改變；最後一行走完多模態版全流程（mock 後端）並更新 `docs/multi-screenshots/`。

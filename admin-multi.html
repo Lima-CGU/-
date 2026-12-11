@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>PICTAMEAL 多模態版後台</title>
+<link rel="stylesheet" href="admin.css">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<style>
+  .mm-wrap{ max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
+  .mm-table{ width: 100%; border-collapse: collapse; font-size: 13px; }
+  .mm-table th, .mm-table td{ border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+  .mm-table th{ background: var(--purple-soft); position: sticky; top: 0; }
+  .mm-scroll{ overflow-x: auto; }
+  .mm-row{ cursor: pointer; } .mm-row:hover{ background: #faf8ff; }
+  .mm-row.is-on{ background: var(--purple-soft); }
+  .mm-arrow{ color: var(--ink-soft); padding: 0 4px; }
+  .mm-tag{ display: inline-block; font-size: 11px; border-radius: 6px; padding: 1px 6px; font-weight: 700; }
+  .t-ai{ border: 1.5px dashed #b9b2cc; color: #8a8499; font-style: italic; }
+  .t-ok{ background: #dcf5ec; color: #12a981; } .t-edit{ background: #ffe7df; color: #b4471f; }
+  .mm-actions{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .mm-actions input{ font: inherit; padding: 8px 10px; border: 1.5px solid var(--line); border-radius: 10px; }
+  .mm-msg{ color: var(--ink-soft); }
+  .mm-meta{ display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--ink-soft); margin-bottom: 10px; }
+  .mm-meta b{ color: var(--ink); }
+  h3{ font-size: 15px; margin: 16px 0 8px; }
+</style>
+</head>
+<body>
+<!-- 多模態版（單一組）後台：只讀 Firestore multi_meals，與三組後台 (admin.html) 分開。
+     密碼 = ADMIN_TOKEN，與 admin.html 共用同一個 sessionStorage 項目。 -->
+<header class="top">
+  <h1 class="brand">PICTAMEAL <span>多模態版後台</span></h1>
+  <button type="button" class="btn btn-outline" id="logoutBtn" hidden>登出</button>
+</header>
+<main class="mm-wrap">
+  <section class="card" id="loginView">
+    <h2>登入</h2>
+    <form id="loginForm" class="mm-actions">
+      <input type="password" id="tokenInput" autocomplete="current-password" placeholder="後台密碼">
+      <button type="submit" class="btn btn-primary">登入</button>
+      <span class="mm-msg" id="loginMsg"></span>
+    </form>
+  </section>
+  <div id="appView" hidden>
+    <section class="card">
+      <h2>多模態版紀錄</h2>
+      <form class="mm-actions" id="filterForm">
+        <input id="fPid" placeholder="受試者編號 pid">
+        <label><input type="checkbox" id="fHideTest" checked> 隱藏測試資料（TEST／DEVTEST）</label>
+        <button type="submit" class="btn btn-primary">重新整理</button>
+        <button type="button" class="btn btn-outline" id="dlDishes">下載菜色 CSV</button>
+        <button type="button" class="btn btn-outline" id="dlCorr">下載修正紀錄 CSV</button>
+        <button type="button" class="btn btn-outline" id="dlJson">下載 JSON</button>
+        <span class="mm-msg" id="listMsg"></span>
+      </form>
+      <div class="mm-scroll"><table class="mm-table" id="listTable"></table></div>
+    </section>
+    <section class="card" id="detail" hidden></section>
+  </div>
+</main>
+<script src="admin-multi.js"></script>
+</body>
+</html>
