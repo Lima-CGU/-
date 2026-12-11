@@ -2681,6 +2681,8 @@
           ...(d.inputText ? { inputText: d.inputText } : {}),
           // (A: an added food can be walked through to 完成這道菜 too)
           ...(chatMode ? {} : { userReviewed: !!d.userReviewed }),
+          // (方案①) A: only 份量 was asked (true) / every page was opened from question 2 (false)
+          ...(!chatMode && d.source === 'scenario' ? { sizeOnlyPages: !d.allSteps } : {}),
           notes: [...(d.notes || [])],
           ...(d.count || d.countable ? { count: d.count || null, countUnit: d.countUnit || null, countEdits: d.countEdits || 0, countable: true, ...(chatMode ? { countConfirmed: !!d.countConfirmed } : {}) } : {}),
           ...savedComposite(d),
@@ -3309,8 +3311,17 @@
     const shown = dishFields(det);
     return ACTIVE_FIELDS.filter(f => !shown.includes(f));
   }
+  /* (12/11 方案①) Group A: a food added at the scenario questions (薑絲, 滷蛋)
+     asks only 份量 (size or grams) — plus 數量 only when its count is still
+     unknown (a count is never guessed). 烹調 / 調味 / 糖 / 鹽 keep the presets
+     (fieldSource 'default', shown as 預設). Tapped on question 2 it gets every
+     page like any dish (det.allSteps). Photo dishes and B/C: unchanged. */
+  function quickExtra(det){
+    return !chatMode && !!det && det.onPhoto === false && det.source === 'scenario' && !det.allSteps;
+  }
   function reportSteps(det){
     const fields = dishFields(det);
+    if (quickExtra(det)) return STEP_ORDER.filter(f => (f === 'size' ? fields.includes('size') : f === 'count' ? hasCountStep(det) && !Number.isInteger(det.count) : false));
     return STEP_ORDER.filter(f => (f === 'count' ? hasCountStep(det) : f === 'seasonings' ? hasSeasonings(det) : fields.includes(f)));
   }
 
@@ -4110,6 +4121,25 @@
     const own = det.composite && PictaComposite.validRatio(det.composite.ratio, c.parts) ? det.composite : null;
     return { parts: c.parts, ratio: own ? own.ratio.slice() : PictaComposite.defaultRatio(c.parts), ratioSource: own ? own.ratioSource : 'default' };
   }
+  // 「烹調、調味、糖、鹽先用預設：水煮、沒有特別調味、無糖、鹽 1/4 茶匙」
+  function renderPresetNote(det){
+    const el = document.getElementById('reportPresetNote');
+    if (!el) return;
+    const on = quickExtra(det) && !det.loading;
+    el.hidden = !on;
+    if (!on) return;
+    const v = det.detail || {};
+    const fields = dishFields(det);
+    const parts = [];
+    if (fields.includes('cookingMethod') && v.cookingMethod) parts.push(['烹調', v.cookingMethod]);
+    if (hasSeasonings(det) && seasoningsOf(det).length) parts.push(['調味', seasoningsOf(det).join('、')]);
+    if (fields.includes('sugar') && v.sugar) parts.push(['糖', v.sugar]);
+    if (fields.includes('salt') && v.salt) parts.push(['鹽', v.salt]);
+    const src = det.fieldSource || {};
+    const mark = k => (src[{ 烹調: 'cookingMethod', 調味: 'seasonings', 糖: 'sugar', 鹽: 'salt' }[k]] === 'default' ? '（預設）' : '');
+    el.textContent = parts.length ? `其他用預設：${parts.map(([k, x]) => `${k} ${x}${mark(k)}`).join('、')}。要改的話，在最後一題點這樣食物。` : '';
+    el.hidden = !parts.length;
+  }
   function savedComposite(d){
     const c = compositeOf(d);
     return c ? { composite: c } : {};
@@ -4217,6 +4247,7 @@
     renderReportStep(det);
     renderReportKcal();
     renderReportComposite(det);
+    renderPresetNote(det);
 
     reportDishThumb.removeAttribute('src');
     // an added (not on the photo) dish has no crop: no empty image box
@@ -5260,6 +5291,8 @@
       return;
     }
     scenarioReturnTo2 = true;
+    // (方案①) an added food opened here gets every page (烹調, 調味 …), like any dish
+    if (det.onPhoto === false && det.source === 'scenario') det.allSteps = true;
     logReportSelect(det, 'user', 'scenario');
     selectReportDish(det.id);
   }

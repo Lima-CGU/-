@@ -2716,3 +2716,6 @@ body.candidate-sheet-open .toast{
 .report-composite-text{ font-size: 13px; font-weight: 600; color: var(--ink-soft); overflow-wrap: anywhere; }
 .report-composite-line .report-other-btn{ padding: 4px 12px; }
 .chat-sel-thumb[hidden]{ display: none; }
+/* (12/11 方案①) presets of an added food (A) */
+.report-preset-note{ margin: 4px 0 0; font-size: 13px; line-height: 1.5; color: var(--ink-soft); }
+.report-preset-note[hidden]{ display: none; }
