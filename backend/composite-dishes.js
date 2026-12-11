@@ -43,12 +43,15 @@
      (talks about the mix without numbers) | null (nothing about the ratio) */
   function parseRatio(text, parts){
     if (!Array.isArray(parts) || parts.length < 2) return null;
-    const t = normalizeText(text);
+    const raw = String(text || '');
+    const t = normalizeText(raw);
     // 「玉米2青豆1紅蘿蔔1」 / 「玉米2份、青豆1份…」: every part with its own number
     const each = parts.map(p => { const m = t.match(new RegExp(`${p}\\s*:?\\s*(\\d+)\\s*份?`)); return m ? Number(m[1]) : null; });
     if (each.every(x => x !== null)) return validRatio(each, parts) ? { ratio: each } : { vague: true };
     // 「2:1:1」 / 「2比1比1」 (after the names, if they were said, in their order)
+    // (not a clock time: 「12:30吃的」 / 「12:30分」)
     const seq = t.match(/(\d+)(?:\s*(?::|比)\s*(\d+))+/);
+    if (seq && /^\s*[吃點分前後左]/.test(t.slice(seq.index + seq[0].length))) return null;
     if (seq){
       const nums = seq[0].split(/\s*(?::|比)\s*/).map(Number);
       if (nums.length !== parts.length) return { vague: true };
@@ -61,7 +64,7 @@
       return validRatio(ratio, parts) ? { ratio } : { vague: true };
     }
     // talks about the mix with no numbers: ask, never guess
-    if (VAGUE.test(t) && (parts.some(p => t.includes(p)) || /比例|成分/.test(t))) return { vague: true };
+    if (VAGUE.test(raw) && (parts.some(p => raw.includes(p)) || /比例|成分/.test(raw))) return { vague: true };
     if (/比例/.test(t)) return { vague: true };
     return null;
   }

@@ -109,7 +109,7 @@ function validateRecord(r){
   need(r.chat == null || (isObj(r.chat) && Array.isArray(r.chat.messages)), 'record.chat must be an object with messages');
   need(r.mealId == null || (typeof r.mealId === 'string' && MEAL_ID_RE.test(r.mealId)), 'record.mealId: up to 20 letters, digits, - or _');
   for (const k of ['taskStartAt', 'photoConfirmedAt', 'aiDraftAt', 'aiFailedAt', 'firstEditAt', 'finalConfirmedAt']) need(r.times[k] == null || isIso(r.times[k]), `record.times.${k} must be an ISO date`);
-  for (const k of ['totalSec', 'correctionSec', 'aiProcessingSec', 'preEditDelaySec', 'scenarioSec', 'aiWaitSec']) need(r.times[k] == null || (typeof r.times[k] === 'number' && Number.isFinite(r.times[k]) && r.times[k] >= 0), `record.times.${k} must be a number >= 0`);
+  for (const k of ['totalSec', 'correctionSec', 'aiProcessingSec', 'preEditDelaySec', 'scenarioSec', 'aiWaitSec', 'scenario1Sec', 'scenario2Sec']) need(r.times[k] == null || (typeof r.times[k] === 'number' && Number.isFinite(r.times[k]) && r.times[k] >= 0), `record.times.${k} must be a number >= 0`);
   need(r.userActionCount == null || (Number.isInteger(r.userActionCount) && r.userActionCount >= 0), 'record.userActionCount must be an integer >= 0');
   // (11/13) the AI draft's outcome
   need(r.aiDraftStatus == null || ['ok', 'empty', 'failed'].includes(r.aiDraftStatus), 'record.aiDraftStatus must be ok, empty or failed');
@@ -279,7 +279,9 @@ const CSV_COLUMNS = [
   'underDish', 'underDishName',
   // (12/11) appended: a composite dish (炒三色蔬菜): its ingredients, the ratio
   // used and where it came from (default = 1:1:… / user = numbers the user gave)
-  'compositeParts', 'compositeRatio', 'compositeRatioSource'
+  'compositeParts', 'compositeRatio', 'compositeRatioSource',
+  // (12/11) question 1 (at the start) / question 2 (after 完成), each shown -> answered
+  'scenario1Sec', 'scenario2Sec'
 ];
 
 function csvCell(v){
@@ -325,6 +327,7 @@ function toCsv(records){
       aiDraftAttempts: Array.isArray(r.aiDraftAttempts) && r.aiDraftAttempts.length
         ? r.aiDraftAttempts.filter(isObj).map(a => (a.status === 'failed' && a.reason ? `failed(${a.reason})` : String(a.status))).join('+') : null,
       scenarioSec: t.scenarioSec ?? null,
+      scenario1Sec: t.scenario1Sec ?? null, scenario2Sec: t.scenario2Sec ?? null,
       ...scenarioColumns(r.scenario),
       mealTotalKcal: r.nutrition ? r.nutrition.totalKcal : null,
       messageCount: chat ? c.messageCount : null,

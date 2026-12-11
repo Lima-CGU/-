@@ -230,7 +230,9 @@ photo-upload-site/
 - A 組:菜名下方「成分：玉米、青豆、紅蘿蔔（1:1:1，預設）」+「修改」(打字或 🎤)。事件 `composite_ratio_opened`(只記錄)、`composite_ratio_set`(user,before/after = 「1:1:1」/「2:1:1」,算 2 次 = 輸入 + 確定,跟打字改菜名一樣)、`composite_ratio_unclear`(status failed,只記錄,不計次)。
 - B/C 組:在對話中說。比例由**伺服器**依使用者這句話的數字決定(`chat.js` `applyCompositeRatio`,對象 = 選取的菜 → 最近談到的菜 → 唯一被提到成分的組合菜 → 唯一的組合菜),AI 不能自己填;沒有數字時伺服器把回覆換成「請用數字說比例…大概幾比幾？」(`isClarification`)。前端 `compositeRatios` → `record_updated` 的 `compositeRatio`。
 - 紀錄:每道組合菜存 `composite { parts, ratio, ratioSource }`(+ 熱量結果裡的 `composite`);CSV 最後新增 `compositeParts`、`compositeRatio`、`compositeRatioSource`。
+- 只有真的照比例算時才存 `composite`(資料庫本身有這道菜時,A 不顯示「成分」、也不存比例)。B/C 的「12:30吃的」這種時間不算比例。
 - 測試:`node backend/scripts/test-composite-1211.js`。
+- 計時(12/11 新增欄位,舊定義不變):第 1 題改到開頭後,`scenarioSec`(第 1 題出現 → 最後一題回答)幾乎涵蓋整段修正時間;另外新增 `times.scenario1Sec`(第 1 題出現 → 第 1 題最後回答)、`times.scenario2Sec`(第 2 題第一次出現 → 第 2 題最後回答),CSV 最後兩欄。
 
 ## 可數食物的數量(A、B 組)
 

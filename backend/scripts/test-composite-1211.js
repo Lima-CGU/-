@@ -30,6 +30,8 @@ const noAI = async () => { throw new Error('the AI must not be asked for a compo
     assert.deepStrictEqual(c.parseRatio('比例 2:1', P), { vague: true });
     assert.deepStrictEqual(c.parseRatio('30:1:1', P), { vague: true });
     assert.strictEqual(c.parseRatio('吃了一半', P), null);
+    assert.strictEqual(c.parseRatio('12:30吃的', P), null); // a clock time is not a ratio
+    assert.deepStrictEqual(c.parseRatio('玉米佔一半', P), { vague: true });
   });
   await t('炒三色蔬菜 12 克: a number, default 1:1:1, no AI', async () => {
     const r = await est.estimate({ name: '炒三色蔬菜', size: 'M', portionGrams: 12, cookingMethod: '炒', salt: '1/4 茶匙', foodType: 'vegetable' }, noAI);

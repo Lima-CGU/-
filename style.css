@@ -2715,3 +2715,4 @@ body.candidate-sheet-open .toast{
 .report-composite-line{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .report-composite-text{ font-size: 13px; font-weight: 600; color: var(--ink-soft); overflow-wrap: anywhere; }
 .report-composite-line .report-other-btn{ padding: 4px 12px; }
+.chat-sel-thumb[hidden]{ display: none; }
