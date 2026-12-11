@@ -126,7 +126,10 @@ t('CSV: portionGrams / portionGramsSource / portionGramsUsed / inputText at the 
     { name: '炒青菜', detail: { size: 'M', portionGrams: null } }] };
   const rows = records.toCsv([r]).replace(/^﻿/, '').split(/\r?\n/);
   const head = rows[0].split(',');
-  assert.deepStrictEqual(head.slice(-4), ['portionGrams', 'portionGramsSource', 'portionGramsUsed', 'inputText']);
+  // (12/11) later columns are appended after these (underDish …, composite…), never before
+  const at = head.indexOf('portionGrams');
+  assert.deepStrictEqual(head.slice(at, at + 4), ['portionGrams', 'portionGramsSource', 'portionGramsUsed', 'inputText']);
+  assert.deepStrictEqual(head.slice(at + 4), ['underDish', 'underDishName', 'compositeParts', 'compositeRatio', 'compositeRatioSource']);
   assert.strictEqual(head.indexOf('userActionCount'), 13); // an old column keeps its place
   const cell = (row, k) => rows[row].split(',')[head.indexOf(k)];
   assert.deepStrictEqual(['portionGrams', 'portionGramsSource', 'portionGramsUsed', 'inputText'].map(k => cell(1, k)), ['180', 'user', 'true', '鴨肉180克']);
