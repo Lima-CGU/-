@@ -68,8 +68,10 @@
      調味料或烹調方式需要補充或修改嗎？」) is deleted. Old records keep their
      questions and answers (record.scenario.prompts, CSV scenario3 / scenario4);
      new records leave scenario3 and scenario4 empty. */
+  // (12/11, teacher) question 1 is asked at the START (before filling in /
+  // chatting) and names no 「主菜」: the user taps the dish that has food under it
   const SCENARIO_PROMPTS = [
-    '主菜下方是否還有其他食物？',
+    '哪一道菜的下面還有其他食物？請點選照片中的菜。',
     '除了目前辨識出的食材，還有其他需要補充的食材嗎？'
   ];
   // labels only for old records (plate / bowl / cup / lunchbox / none)

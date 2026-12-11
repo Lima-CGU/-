@@ -145,7 +145,7 @@ t('food-pinyin.js reads no file and writes none', () => {
 
 // ---------- scenario: 2 questions, old 3rd still exported ----------
 t('two scenario questions, word for word', () => {
-  assert.deepStrictEqual(fd.SCENARIO_PROMPTS, ['主菜下方是否還有其他食物？', '除了目前辨識出的食材，還有其他需要補充的食材嗎？']);
+  assert.deepStrictEqual(fd.SCENARIO_PROMPTS, ['哪一道菜的下面還有其他食物？請點選照片中的菜。', '除了目前辨識出的食材，還有其他需要補充的食材嗎？']);
 });
 t('CSV: a new record has scenario1–2, scenario3 empty; an old record keeps its scenario3', () => {
   const now = { id: 'm-test-1127-0001', pid: 'DEVTEST', group: 'A', times: {}, dishes: [{ name: '炒青菜', detail: {} }],

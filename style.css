@@ -2684,3 +2684,28 @@ body.candidate-sheet-open .toast{
 .screen-report.report-stepping.report-peek-scroll .report-panel{ scrollbar-width: thin; -ms-overflow-style: auto; }
 .screen-report.report-stepping.report-peek-scroll .report-panel::-webkit-scrollbar{ display: block; width: 6px; }
 .screen-report.report-stepping.report-peek-scroll .report-panel::-webkit-scrollbar-thumb{ background: rgba(109,79,224,0.45); border-radius: 999px; }
+
+/* (12/11) the scenario block, all groups: question 1 at the start (pick the
+   dish with food under it — marker or list), question 2 after 「完成」 */
+.scenario-list-hint{ margin: -4px 0 0; font-size: 13px; color: var(--ink-soft); }
+.scenario-list-hint[hidden], .scenario-dish-list[hidden], .scenario-chips[hidden],
+.scenario-chip-edit[hidden], .scenario-input-label[hidden]{ display: none; }
+.scenario-dish-list, .scenario-chips{ display: flex; flex-wrap: wrap; gap: 6px; }
+.scenario-dish-btn{ padding: 6px 12px; border: 1.5px solid var(--line); border-radius: 999px; background: #fff; color: var(--ink); font-family: var(--font-body); font-size: 14px; font-weight: 700; cursor: pointer; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.scenario-dish-btn.is-active{ border-color: var(--purple); background: var(--purple-tint, #f1edff); color: var(--purple-deep); }
+.scenario-chip{ padding: 5px 12px; border: 1.5px solid var(--teal); border-radius: 999px; background: #fff; color: #0b6b4f; font-family: var(--font-body); font-size: 13px; font-weight: 700; cursor: pointer; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.scenario-chip.is-active{ background: var(--teal); color: #fff; }
+.report-scenario-input{ flex-wrap: wrap; }
+.scenario-input-label{ flex: 1 1 100%; font-size: 14px; font-weight: 700; color: var(--ink); }
+.report-scenario-input input{ flex: 1 1 8em; min-width: 0; }
+.scenario-mic-btn{ flex: 0 0 auto; height: 40px; width: 40px; padding: 0; justify-content: center; }
+.scenario-chip-edit{ display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px dashed var(--line); border-radius: 12px; }
+.scenario-chip-edit-btns{ display: flex; gap: 8px; }
+.scenario-chip-edit-btns .btn{ flex: 1; padding: 8px 6px; font-size: 14px; }
+#scenarioBackBtn[hidden], #reportScenarioYes[hidden]{ display: none; }
+/* B/C: while a question shows, the chat and its footer step aside */
+.screen-report.report-chat.report-scenario-on .chat-log,
+.screen-report.report-chat.report-scenario-on .chat-foot,
+.screen-report.report-scenario-on .report-add-dish-btn{ display: none; }
+.screen-report.report-chat .report-scenario{ flex: 0 0 auto; }
+.report-extra-chip.is-active{ box-shadow: 0 0 0 3px var(--purple-tint, #e7e0ff); }

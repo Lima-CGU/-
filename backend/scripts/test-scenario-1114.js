@@ -13,7 +13,7 @@ const t = (name, fn) => { try { fn(); console.log('ok  ', name); } catch (e){ fa
 
 t('two questions since 11/27 (question 3 deleted), word for word', () => {
   assert.deepStrictEqual(fd.SCENARIO_PROMPTS, [
-    '主菜下方是否還有其他食物？',
+    '哪一道菜的下面還有其他食物？請點選照片中的菜。',
     '除了目前辨識出的食材，還有其他需要補充的食材嗎？'
   ]);
 });

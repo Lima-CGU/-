@@ -246,18 +246,36 @@
             </div>
           </div>
         </div>
-        <!-- Group A (11/01): the scenario questions after 「完成」 (2 since 11/27), one per page -->
+        <!-- (12/11) the scenario questions, ALL groups (same block): question 1
+             at the start (pick the dish on the photo / in the list, then say what
+             is under it), question 2 after 「完成」 -->
         <div class="report-scenario" id="reportScenario" hidden>
           <p class="report-scenario-no" id="reportScenarioNo"></p>
           <p class="report-scenario-q" id="reportScenarioQ"></p>
-          <p class="report-scenario-added" id="reportScenarioAdded" hidden></p>
+          <p class="scenario-list-hint" id="scenarioListHint" hidden></p>
+          <div class="scenario-dish-list" id="scenarioDishList"></div>
+          <div class="scenario-chips" id="scenarioChips" hidden></div>
+          <div class="scenario-chip-edit" id="scenarioChipEdit" hidden>
+            <input type="text" class="report-season-input" id="scenarioChipInput" maxlength="30" aria-label="修改補充的食物">
+            <div class="scenario-chip-edit-btns">
+              <button type="button" class="btn btn-primary" id="scenarioChipSave">修改</button>
+              <button type="button" class="btn report-delete-yes" id="scenarioChipDelete">刪除</button>
+              <button type="button" class="btn btn-outline" id="scenarioChipCancel">取消</button>
+            </div>
+          </div>
+          <p class="report-scenario-added" id="reportScenarioAdded" role="status" hidden></p>
           <div class="report-scenario-input" id="reportScenarioInputRow" hidden>
+            <label class="scenario-input-label" id="reportScenarioInputLabel" for="reportScenarioInput"></label>
             <input type="text" class="report-season-input" id="reportScenarioInput" maxlength="30" placeholder="請輸入要補充的食物" aria-label="請輸入要補充的食物">
+            <button type="button" class="report-voice-btn scenario-mic-btn" id="reportScenarioMic" aria-label="用說的">
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M6 11a6 6 0 0 0 12 0M12 17v3M9 20h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            </button>
             <button type="button" class="btn btn-primary" id="reportScenarioSubmit">送出</button>
           </div>
           <div class="report-scenario-actions">
+            <button type="button" class="btn btn-outline" id="scenarioBackBtn" hidden>上一步</button>
             <button type="button" class="btn btn-outline" id="reportScenarioYes">有，補充食物</button>
-            <button type="button" class="btn btn-primary" id="reportScenarioNo2">沒有，下一題</button>
+            <button type="button" class="btn btn-primary" id="reportScenarioNo2">都沒有</button>
           </div>
         </div>
         <!-- Group B (chat) only: the conversation, under the photo -->
