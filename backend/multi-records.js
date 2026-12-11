@@ -80,15 +80,16 @@ async function getRecord(db, id){
   return doc.exists ? doc.data() : null;
 }
 
+const numOr = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 function summarize(r){
   const t = r.times || {};
   return {
     id: r.id, pid: r.pid, mealId: r.mealId || '', demo: !!r.demo,
-    photoId: r.photo && r.photo.id, savedAt: t.savedAt || null, lastEditedAt: t.lastEditedAt || null,
-    totalSec: t.totalSec, correctionSec: t.correctionSec, cardViewSec: t.cardViewSec, cardReopenCount: t.cardReopenCount || 0,
-    dishCount: (r.dishes || []).length, correctionCount: r.correctionCount || 0, followupCount: r.followupCount || 0,
-    userMessageCount: r.chat && r.chat.userMessageCount || 0, voiceMessageCount: r.chat && r.chat.voiceMessageCount || 0,
-    inferredFieldCount: r.inferredFieldCount, totalKcal: r.nutrition && r.nutrition.kcal ? r.nutrition.kcal.value : null,
+    photoId: r.photo && typeof r.photo.id === 'string' ? r.photo.id : null, savedAt: t.savedAt || null, lastEditedAt: t.lastEditedAt || null,
+    totalSec: numOr(t.totalSec), correctionSec: numOr(t.correctionSec), cardViewSec: numOr(t.cardViewSec), cardReopenCount: numOr(t.cardReopenCount) || 0,
+    dishCount: (r.dishes || []).length, correctionCount: numOr(r.correctionCount) || 0, followupCount: numOr(r.followupCount) || 0,
+    userMessageCount: numOr(r.chat && r.chat.userMessageCount) || 0, voiceMessageCount: numOr(r.chat && r.chat.voiceMessageCount) || 0,
+    inferredFieldCount: numOr(r.inferredFieldCount), totalKcal: numOr(r.nutrition && r.nutrition.kcal && r.nutrition.kcal.value),
     aiDraftFailed: !!r.aiDraftFailed
   };
 }
@@ -97,7 +98,7 @@ function summarize(r){
 function csvCell(v){
   if (v == null) return '';
   let s = typeof v === 'object' ? JSON.stringify(v) : String(v);
-  if (typeof v === 'string' && /^[=+\-@]/.test(s) && !/^[A-Za-z0-9_-]+$/.test(s)) s = `'${s}`;
+  if (typeof v === 'string' && /^[=+\-@]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`;
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 function toCsv(head, rows){

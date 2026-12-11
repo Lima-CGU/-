@@ -92,6 +92,10 @@ const DETECT = [
   assert.match(await page.locator('.dish-row').nth(1).textContent(), /1 個/);
   assert.match(await page.locator('.dish-row').nth(2).textContent(), /1 盤/);
   await shot('04-draft');
+  // fraction words: 半糖 / 半熟 are not amounts; 半碗 / 吃了一半 / 三分之一碗 are
+  const fr = await page.evaluate(() => ['飲料是半糖', '蛋是半熟的', '吃了半碗', '只吃了一半', '三分之一碗', '剩一半'].map(t => window.__multi.fractionIn(t)));
+  assert.deepStrictEqual(fr.map(x => x && [Math.round(x.value * 100), x.unit]), [null, null, [50, '份'], [50, null], [33, '份'], [50, null]]);
+  assert.strictEqual(await page.evaluate(() => window.__multi.matchFollowupWords('半糖的')), null);
 
   // amount panel: ½ steps
   await page.locator('.dish-row').nth(1).click();
@@ -135,12 +139,14 @@ const DETECT = [
   // 完成 → follow-ups: 白飯 (highest, inferred) then 荷包蛋 (2nd, inferred)
   await page.click('#mDoneBtn');
   await page.waitForSelector('.quick-btn');
+  assert.ok(await page.isDisabled('#mDoneBtn'), '完成 locked during follow-ups');
   assert.match(await page.textContent('#mChatLog'), /最後確認一件事（熱量影響最大）：① 白飯 大約吃了多少？/);
   await shot('08-followup');
   await page.locator('.quick-btn', { hasText: '大約一半' }).click();
   await page.waitForFunction(() => /再確認一件事（熱量第二高）：② 荷包蛋/.test(document.getElementById('mChatLog').textContent));
   await page.fill('#mChatInput', '全部吃完');
   await page.click('#mSendBtn');
+  await page.click('#mDoneBtn', { force: true, timeout: 500 }).catch(() => {});
 
   // H
   await page.waitForSelector('[data-screen="saved"]:not([hidden])');
@@ -150,6 +156,8 @@ const DETECT = [
   assert.strictEqual(rec.pid, 'DEVTEST');
   assert.strictEqual(rec.photo.id, 'demo-1');
   assert.strictEqual(rec.followupCount, 2);
+  await wait(500);
+  assert.strictEqual(new Set(uploads.map(u => u.times.savedAt)).size, 1, 'saved once');
   assert.deepStrictEqual(rec.followups.map(f => [f.dishName, f.answer, f.method]), [['白飯', 'half', 'button'], ['荷包蛋', 'all', 'typing']]);
   const byName = n => rec.dishes.find(d => d.name === n);
   assert.strictEqual(byName('白飯').amountText, '½ 份');

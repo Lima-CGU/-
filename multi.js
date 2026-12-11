@@ -64,6 +64,7 @@
   let contextNo = null;
   let followQueue = [];
   let followActive = null;
+  let following = false;        // 完成 pressed: follow-ups running until the save
   let savedRecord = null;
   const nutritionCache = new Map();
 
@@ -313,7 +314,7 @@
     }).then(r => r.json()).catch(() => ({ status: 'failed' }));
     nutritionCache.set(key, p);
     const out = await p;
-    if (out.status === 'failed') nutritionCache.delete(key);
+    if (!['ok', 'none', 'needs-count', 'anomaly'].includes(out.status)) nutritionCache.delete(key);
     return out;
   }
   async function updateNutrition(d){
@@ -331,6 +332,7 @@
           perUnitKcal: r.kcal, matchedName: r.matchedName || null, source: r.source || null, match: r.match || null }
       : { status: r.status || 'failed' };
     renderAll();
+    afterSavedEdit(); // a saved record gets the new numbers too
   }
   const kcalOf = d => (d.nut && d.nut.status === 'ok' ? d.nut.kcal : null);
 
@@ -405,7 +407,7 @@
   let panel = null;
   function openAmount(d, from, phase){
     if (busy) return;
-    panel = { d, phase: phase || 'draft', from, unit: d.unit, amount: d.unit === '克' ? 1 : d.amount,
+    panel = { d, phase: phase || phaseNow(), from, unit: d.unit, amount: d.unit === '克' ? 1 : d.amount,
       grams: d.unit === '克' ? Math.round(d.amount) : '' };
     $('mAmountTitle').textContent = `${circled(d.no)} ${d.name}`;
     $('mUnits').innerHTML = '';
@@ -548,16 +550,21 @@
     currentTranscript = null;
   }
   function setBusy(){
-    ['mSendBtn', 'mMicBtn', 'mDoneBtn'].forEach(id => { $(id).disabled = busy || (id === 'mDoneBtn' && !meal.times.draftAt); });
+    ['mSendBtn', 'mMicBtn', 'mDoneBtn'].forEach(id => { $(id).disabled = busy || (id === 'mDoneBtn' && (following || !meal.times.draftAt)); });
     input.disabled = busy;
   }
 
+  // 半 counts only as an amount: before a unit word (半碗) or after 吃/喝/剩 (吃了一半);
+  // never 半糖 / 半熟 / 半筋 … (those are taste / cooking words)
   function fractionIn(text){
     for (const [word, v] of FRACTION_WORDS){
-      const i = text.indexOf(word);
-      if (i >= 0){
+      let i = text.indexOf(word);
+      while (i >= 0){
         const after = text.slice(i + word.length, i + word.length + 1);
-        return { value: v, unit: UNIT_WORDS[after] || null };
+        const before = text.slice(Math.max(0, i - 2), i);
+        const unit = UNIT_WORDS[after] || null;
+        if (!/[糖熟筋生甜鹹辣]/.test(after) && (unit || /[吃喝剩了]/.test(before) || word.length > 2)) return { value: v, unit };
+        i = text.indexOf(word, i + 1);
       }
     }
     return null;
@@ -685,7 +692,8 @@
 
   /* ---------- 完成 → fixed-rule follow-ups (≤ 2) → save ---------- */
   $('mDoneBtn').addEventListener('click', async () => {
-    if (busy || followActive) return;
+    if (busy || followActive || following) return;
+    following = true;
     meal.times.finishPressedAt = meal.times.finishPressedAt || nowIso();
     logEvent('finish_pressed');
     busy = true; setBusy();
@@ -710,7 +718,7 @@
   }
   function nextFollowup(){
     const q = followQueue.shift();
-    if (!q){ followActive = null; saveMeal(); return; }
+    if (!q){ followActive = null; saveMeal(); following = false; return; }
     followActive = { ...q, askedAt: nowIso(), question: FOLLOWUP_TEXT[q.idx](q.d.no, q.d.name) };
     meal.followups.push({ no: meal.followups.length + 1, rank: q.idx + 1, dishNo: q.d.no, dishName: q.d.name,
       question: followActive.question, options: FOLLOWUP_OPTIONS.map(o => o.label), askedAt: followActive.askedAt,
@@ -724,7 +732,7 @@
   }
   function matchFollowupWords(text){
     if (/少於一半|不到一半|一點點|幾口|三分之一|四分之一/.test(text)) return FOLLOWUP_OPTIONS[2];
-    if (/一半|半/.test(text)) return FOLLOWUP_OPTIONS[1];
+    if (fractionIn(text) && fractionIn(text).value === 0.5) return FOLLOWUP_OPTIONS[1];
     if (/全部|都吃完|吃完了|吃光|全吃/.test(text)) return FOLLOWUP_OPTIONS[0];
     return null;
   }
@@ -815,11 +823,14 @@
   function afterSavedEdit(){
     if (!savedRecord) return;
     clearTimeout(afterSavedEdit.timer);
-    afterSavedEdit.timer = setTimeout(() => {
-      const times = savedRecord.times;
-      savedRecord = { ...buildRecord(), times: { ...times, lastEditedAt: nowIso() } };
-      upload(savedRecord);
-    }, 600);
+    afterSavedEdit.timer = setTimeout(uploadEdited, 600);
+  }
+  function uploadEdited(){
+    afterSavedEdit.timer = null;
+    if (!savedRecord || !meal) return;
+    const times = savedRecord.times;
+    savedRecord = { ...buildRecord(), times: { ...times, lastEditedAt: nowIso() } };
+    upload(savedRecord);
   }
 
   /* ---------- upload (own queue) ---------- */
@@ -949,6 +960,8 @@
       <p class="sum-note">數值是依食物資料庫估算的參考值；「—」表示資料庫沒有這項資料。</p>`;
   }
   $('mNewMealBtn').addEventListener('click', () => {
+    if (afterSavedEdit.timer){ clearTimeout(afterSavedEdit.timer); afterSavedEdit.timer = null; uploadEdited(); }
+    following = false; followActive = null;
     savedRecord = null; meal = null; dishes = [];
     show('start');
   });
