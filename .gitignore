@@ -10,3 +10,6 @@ firebase-key*.json
 *.xls
 *.xlsx
 foods1000*.json
+
+# 多模態版：Study 1 正式照片、情境卡與標準答案只放在研究助理自己的電腦
+multi-private/

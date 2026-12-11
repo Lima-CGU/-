@@ -1,0 +1,30 @@
+{
+  "demo": true,
+  "note": "示範設定：插圖與情境卡都是示範內容。正式照片與標準答案放在 multi-private/（不進 repo），見 README「多模態版」。",
+  "photos": [
+    {
+      "id": "demo-1",
+      "image": "multi/demo-1.svg",
+      "title": "餐點 1",
+      "card": ["白飯大約吃了一半", "荷包蛋底下還墊了一片火腿", "青菜炒得有點鹹"]
+    },
+    {
+      "id": "demo-2",
+      "image": "multi/demo-2.svg",
+      "title": "餐點 2",
+      "card": ["麵全部吃完", "麵底下還有一些高麗菜", "滷肉剩下兩塊沒吃"]
+    },
+    {
+      "id": "demo-3",
+      "image": "multi/demo-3.svg",
+      "title": "餐點 3",
+      "card": ["炒飯吃了三分之一碗", "湯只喝了幾口", "炒飯有加醬油"]
+    },
+    {
+      "id": "demo-4",
+      "image": "multi/demo-4.svg",
+      "title": "餐點 4",
+      "card": ["便當全部吃完", "排骨是炸的", "玉米只吃了一塊"]
+    }
+  ]
+}

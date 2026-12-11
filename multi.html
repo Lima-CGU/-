@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#6d4fe0">
+<title>PICTAMEAL</title>
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="stylesheet" href="multi.css">
+</head>
+<body>
+<!-- PICTAMEAL 多模態版（單一組）。只從 index.html?study=multi 進入；
+     與三組研究（index.html / script.js）完全分開：自己的程式、設定、資料表。 -->
+<div class="app" id="app">
+
+  <!-- A 開始 -->
+  <section class="screen" data-screen="start">
+    <div class="start-body">
+      <h1 class="brand">PICTAMEAL</h1>
+      <img class="start-art" src="home-illustration.png" alt="">
+      <button type="button" class="btn btn-primary btn-big" id="mStartBtn">開始記錄</button>
+    </div>
+  </section>
+
+  <!-- B 選照片 -->
+  <section class="screen" data-screen="pick" hidden>
+    <header class="head">
+      <h2>選擇今天的餐點照片</h2>
+      <span class="demo-tag" id="mDemoTag" hidden>示範</span>
+    </header>
+    <p class="sub">請依研究人員指示選擇照片（標準化餐點）</p>
+    <div class="grid" id="mGrid"></div>
+    <div class="foot">
+      <button type="button" class="btn btn-primary btn-full" id="mUsePhotoBtn" disabled>使用這張照片</button>
+    </div>
+  </section>
+
+  <!-- C 確認照片＋情境卡 -->
+  <section class="screen" data-screen="card" hidden>
+    <header class="head">
+      <button type="button" class="icon-btn" id="mCardBackBtn" aria-label="回上一頁">‹</button>
+      <h2>確認照片</h2>
+    </header>
+    <div class="scroll">
+      <img class="card-photo" id="mCardPhoto" alt="選到的餐點照片">
+      <div class="scenario-card" id="mScenarioCard"></div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn btn-primary btn-full" id="mConfirmBtn">✓ 確認，開始辨識</button>
+    </div>
+  </section>
+
+  <!-- D 草稿＋修正 -->
+  <section class="screen screen-draft" data-screen="draft" hidden>
+    <header class="head">
+      <h2>這一餐</h2>
+      <button type="button" class="chip-btn" id="mCardOpenBtn">情境卡</button>
+    </header>
+    <div class="draft-body" id="mDraftBody">
+      <div class="photo-wrap"><div class="photo" id="mPhoto"><img id="mPhotoImg" alt="餐點照片"><div class="overlay" id="mOverlay"></div></div></div>
+      <ul class="dish-list" id="mDishList"></ul>
+      <div class="chat-log" id="mChatLog" aria-live="polite"></div>
+    </div>
+    <div class="draft-foot">
+      <div class="total-row">
+        <span class="total" id="mTotal"></span>
+        <button type="button" class="btn btn-teal" id="mDoneBtn" disabled>完成</button>
+      </div>
+      <div class="chat-row">
+        <button type="button" class="mic-btn" id="mMicBtn" aria-label="用說的">🎤</button>
+        <textarea id="mChatInput" rows="1" maxlength="500" placeholder="說說看或打字修正…"></textarea>
+        <button type="button" class="send-btn" id="mSendBtn" aria-label="送出">➤</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- H 存檔紀錄 -->
+  <section class="screen" data-screen="saved" hidden>
+    <header class="head"><h2>已存檔的紀錄</h2><span class="sync" id="mSync"></span></header>
+    <div class="scroll">
+      <div class="saved-total" id="mSavedTotal"></div>
+      <p class="legend"><span class="src src-ai">推測</span> AI 推測（點一下可以修改）　<span class="src src-ok">✓ 確認</span>　<span class="src src-edit">已修改</span></p>
+      <div id="mSavedList"></div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn btn-primary btn-full" id="mSummaryBtn">看營養摘要 ›</button>
+    </div>
+  </section>
+
+  <!-- 營養摘要 -->
+  <section class="screen" data-screen="summary" hidden>
+    <header class="head">
+      <button type="button" class="icon-btn" id="mSummaryBackBtn" aria-label="回到紀錄">‹</button>
+      <h2>營養摘要</h2>
+    </header>
+    <div class="scroll" id="mSummary"></div>
+    <div class="foot">
+      <button type="button" class="btn btn-outline btn-full" id="mNewMealBtn">記錄下一餐</button>
+    </div>
+  </section>
+</div>
+
+<!-- 數量面板 -->
+<div class="sheet-backdrop" id="mAmountSheet" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="mAmountTitle">
+    <h3 id="mAmountTitle"></h3>
+    <div class="stepper" id="mStepper">
+      <button type="button" class="step-btn" id="mMinusBtn" aria-label="減少">−</button>
+      <span class="amount" id="mAmountValue"></span>
+      <button type="button" class="step-btn" id="mPlusBtn" aria-label="增加">＋</button>
+    </div>
+    <div class="gram-row" id="mGramRow" hidden>
+      <input type="number" id="mGramInput" inputmode="numeric" pattern="[0-9]*" min="1" max="2000" placeholder="輸入克數">
+      <span>克</span>
+    </div>
+    <div class="units" id="mUnits"></div>
+    <div class="sheet-actions">
+      <button type="button" class="btn btn-outline" id="mAmountCancel">取消</button>
+      <button type="button" class="btn btn-primary" id="mAmountOk">確定</button>
+    </div>
+  </div>
+</div>
+
+<!-- 情境卡（D 畫面再打開） -->
+<div class="sheet-backdrop" id="mCardSheet" hidden>
+  <div class="sheet">
+    <div class="scenario-card" id="mCardSheetBody"></div>
+    <div class="sheet-actions"><button type="button" class="btn btn-primary" id="mCardClose">關閉</button></div>
+  </div>
+</div>
+
+<!-- 存檔後修改一個欄位 -->
+<div class="sheet-backdrop" id="mEditSheet" hidden>
+  <div class="sheet">
+    <h3 id="mEditTitle"></h3>
+    <div class="units" id="mEditChoices"></div>
+    <input type="text" id="mEditInput" maxlength="40">
+    <div class="sheet-actions">
+      <button type="button" class="btn btn-outline" id="mEditCancel">取消</button>
+      <button type="button" class="btn btn-primary" id="mEditOk">確定</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="mToast" hidden></div>
+
+<script src="backend/field-defaults.js"></script>
+<script src="voice-match.js"></script>
+<script src="multi.js"></script>
+</body>
+</html>
