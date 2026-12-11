@@ -182,6 +182,31 @@ const DETECT = [
 
   // no horizontal scroll on any screen
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+
+  // 11: admin page (mocked admin API, fed with this run's record)
+  const mr = require('../backend/multi-records');
+  mr.validateRecord(rec2);
+  const csv = mr.toCorrectionsCsv([rec2]);
+  assert.ok(csv.split('\r\n').length > rec2.corrections.length, 'one CSV row per correction');
+  assert.ok(mr.toDishCsv([rec2]).includes('user_edited'));
+  const admin = await browser.newPage({ viewport: { width: 1100, height: 900 }, deviceScaleFactor: 2 });
+  admin.on('pageerror', e => errors.push('admin pageerror: ' + e.message));
+  await admin.route('**/*', route => {
+    const url = route.request().url();
+    const json = body => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    if (url.includes('/api/admin/check')) return json({ ok: true });
+    if (url.includes('/api/admin/multi/records/')) return json({ record: rec2 });
+    if (url.includes('/api/admin/multi/records')) return json({ count: 1, records: [{ ...mr.summarize(rec2), pid: 'P001' }] });
+    return route.continue();
+  });
+  await admin.goto(`${BASE}/admin-multi.html`);
+  await admin.fill('#tokenInput', 'mock-token-for-test-only');
+  await admin.click('#loginForm button[type=submit]');
+  await admin.waitForSelector('.mm-row');
+  await admin.click('.mm-row');
+  await admin.waitForSelector('#detail h3');
+  assert.match(await admin.textContent('#detail'), /單位 unit/);
+  await admin.screenshot({ path: path.join(OUT, '11-admin-log.png'), fullPage: true });
   await browser.close();
   if (errors.length) throw new Error(errors.join('\n'));
   console.log('multi e2e: all checks passed;', uploads.length, 'uploads; screenshots in', OUT);
