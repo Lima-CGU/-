@@ -1,6 +1,7 @@
 /**
- * Teacher 11/14: 3 scenario questions (old 3 + 4 merged), exact words, the
- * CSV keeps scenario4 (empty for new records, filled for old ones).
+ * Teacher 11/14: 3 scenario questions (old 3 + 4 merged); 11/27: 2 questions
+ * (question 3 deleted), exact words; the CSV keeps scenario3 / scenario4
+ * (empty for new records, filled for old ones).
  *   node backend/scripts/test-scenario-1114.js
  */
 const assert = require('assert');
@@ -10,11 +11,10 @@ const records = require('../records');
 let fails = 0;
 const t = (name, fn) => { try { fn(); console.log('ok  ', name); } catch (e){ fails += 1; console.log('FAIL', name, '-', e.message); } };
 
-t('three questions, word for word', () => {
+t('two questions since 11/27 (question 3 deleted), word for word', () => {
   assert.deepStrictEqual(fd.SCENARIO_PROMPTS, [
-    '主菜下方是否還有其他食物？',
-    '除了目前辨識出的食材，還有其他需要補充的食材嗎？',
-    '除了目前記錄的內容，還有其他調味料或烹調方式需要補充或修改嗎？'
+    '哪一道菜的下面還有其他食物？請點選照片中的菜。',
+    '除了目前辨識出的食材，還有其他需要補充的食材嗎？'
   ]);
 });
 t('CSV keeps scenario4: empty for a new record, filled for an old one', () => {

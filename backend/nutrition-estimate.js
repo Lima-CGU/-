@@ -13,6 +13,7 @@ const fieldDefaults = require('./field-defaults');
 const nutrition = require('./nutrition-db');
 const calc = require('./nutrition-calc');
 const cfg = require('./nutrition-config');
+const composite = require('./composite-dishes');
 
 const MATCH_LEVELS = ['exact', 'close', 'approx', 'none'];
 const SOURCE_LABEL = { foods1000: '老師提供的食材資料', tfnd: '衛福部食藥署食品營養成分資料庫' };
@@ -179,7 +180,10 @@ function validate(body){
       // grams / ml of a gram item come from food type × size (fruit: per piece × count);
       // no foodType sent (an older record / saved dish): guess it from the name, 甜柿 → fruit
       foodType: fieldDefaults.normalizeFoodType(b.foodType || fieldDefaults.guessFoodType(name, category), category),
-      countUnit
+      countUnit,
+      // (12/11) a composite dish's ratio (in its parts' order) and where it came from
+      compositeRatio: Array.isArray(b.compositeRatio) ? b.compositeRatio.slice(0, 10) : null,
+      compositeRatioSource: b.compositeRatioSource === 'user' ? 'user' : 'default'
     }
   };
 }
@@ -188,11 +192,82 @@ function validate(body){
  * @param body   request body (see validate)
  * @param askAI  async (prompt) => parsed JSON object
  */
+/* (12/11) 組合菜: the food data has no item of this dish's own name, but
+   composite-dishes.js lists its ingredients -> the dish's grams (the user's
+   portionGrams, else food type × size) are shared by the ratio and each
+   ingredient is calculated from its own item (the first match — foods1000,
+   then TFND — that has a gram basis); no AI. Oil (by the dish's cooking
+   method) and added salt are counted once for the whole dish.
+   -> null when this is not a composite case. */
+function compositeCase(input){
+  const comp = composite.compositeFor(input.name);
+  if (!comp) return null;
+  const own = nutrition.searchFoods(input.name, { limit: 1 });
+  if (own.length && nutrition.isExactMatch(own[0])) return null; // the data has the dish itself
+  return comp;
+}
+function pickIngredient(name){
+  const hits = nutrition.searchFoods(name, { limit: 10 });
+  return hits.find(h => calc.isContinuous(h) && Number.isFinite(h.weightG) && h.weightG > 0)
+    || hits.find(h => Number.isFinite(h.weightG) && h.weightG > 0) || null;
+}
+function estimateComposite(input, comp){
+  const parts = comp.parts;
+  const user = input.compositeRatioSource === 'user' && composite.validRatio(input.compositeRatio, parts);
+  const ratio = user ? input.compositeRatio.slice() : composite.defaultRatio(parts);
+  const ratioSource = user ? 'user' : 'default';
+  const base = { name: input.name, cookingMethod: input.cookingMethod, sugar: input.sugar, salt: input.salt, ...(input.portionGrams ? { portionGrams: input.portionGrams } : {}) };
+  const info = { parts, ratio, ratioSource };
+  let total = input.portionGrams || null;
+  if (!total){
+    const type = Object.prototype.hasOwnProperty.call(cfg.FOOD_TYPE_PORTIONS, input.foodType) ? input.foodType : 'other';
+    total = input.size ? cfg.FOOD_TYPE_PORTIONS[type][input.size] : null;
+  }
+  if (!total) return { httpStatus: 200, status: 'needs-portion', match: 'composite', composite: info, ...base, explanation: '需要知道份量大小才能估算熱量。' };
+  const sum = ratio.reduce((a, b) => a + b, 0);
+  const rows = [];
+  for (let i = 0; i < parts.length; i++){
+    const item = pickIngredient(parts[i]);
+    const grams = Math.round(total * ratio[i] / sum * 10) / 10;
+    if (!item) return { httpStatus: 200, status: 'none', match: 'none', composite: info, ...base, explanation: `組合菜的食材「${parts[i]}」在資料庫中找不到,無法估算。` };
+    // each part: grams only — no size multiplier, no oil, no added salt (counted once below)
+    const r = calc.compute(item, { ...input, portionGrams: Math.max(1, Math.round(grams)), salt: null, cookingMethod: '', count: null });
+    if (r.status !== 'ok') return { httpStatus: 200, status: 'none', match: 'none', composite: info, ...base, explanation: `組合菜的食材「${parts[i]}」缺少換算所需的資料,無法估算。` };
+    rows.push({ name: parts[i], ratio: ratio[i], grams, matchedName: item.name, source: item.source, kcal: r.kcal, proteinG: r.proteinG, fatG: r.fatG, carbohydrateG: r.carbohydrateG, sodiumMg: r.sodiumMg });
+  }
+  const add = k => Math.round(rows.reduce((a, r) => a + (Number.isFinite(r[k]) ? r[k] : 0), 0) * 10) / 10;
+  const saltTsp = input.salt == null ? 0 : (calc.saltTeaspoons(input.salt) || 0);
+  const oil = calc.oilFor({ name: '', category: input.category }, input.size ? input : { ...input, size: 'M' }, null);
+  const foodKcal = Math.round(add('kcal'));
+  const oilKcal = Math.round(oil * cfg.OIL_PER_TEASPOON.kcal);
+  let formula = rows.map(r => `${r.name} ${r.grams}g ${r.kcal} kcal`).join(' ＋ ');
+  if (oil > 0) formula += ` ＋ 用油 ${oil} 茶匙 ${oilKcal} kcal`;
+  const sources = [...new Set(rows.map(r => r.source))];
+  return {
+    httpStatus: 200, status: 'ok', match: 'composite',
+    matchedName: rows.map(r => r.matchedName).join('、'),
+    source: sources.length === 1 ? sources[0] : 'mixed',
+    sourceLabel: sources.map(x => SOURCE_LABEL[x]).filter(Boolean).join('、'),
+    unit: 'g', ...base,
+    kcal: foodKcal + oilKcal, foodKcal, oilTeaspoons: oil, oilKcal,
+    proteinG: add('proteinG'), fatG: Math.round((add('fatG') + oil * cfg.OIL_PER_TEASPOON.fatG) * 10) / 10,
+    carbohydrateG: add('carbohydrateG'),
+    sodiumMg: Math.round(add('sodiumMg') + saltTsp * cfg.SODIUM_MG_PER_TEASPOON),
+    basisKind: 'continuous', multiplier: null, amount: total, amountUnit: 'g', countUsed: null,
+    portionGramsUsed: !!input.portionGrams, countable: false, itemUnit: 'g',
+    composite: { ...info, totalGrams: total, items: rows.map(({ name, ratio, grams, matchedName, source, kcal }) => ({ name, ratio, grams, matchedName, source, kcal })) },
+    explanation: `組合菜「${input.name}」:${parts.join('、')} 依 ${ratio.join(':')}(${ratioSource === 'user' ? '使用者說的' : '預設平分'})分配 ${total} 公克,各自計算後加總`,
+    formula
+  };
+}
+
 async function estimate(body, askAI){
   const v = validate(body);
   if (v.error) return { httpStatus: 400, error: v.error };
   const input = v.input;
   await nutrition.init();
+  const comp = compositeCase(input);
+  if (comp) return estimateComposite(input, comp);
 
   const { item, match } = await pickCandidate(input, askAI);
   const base = { name: input.name, cookingMethod: input.cookingMethod, sugar: input.sugar, salt: input.salt, ...(input.portionGrams ? { portionGrams: input.portionGrams } : {}) };
@@ -230,4 +305,12 @@ async function estimate(body, askAI){
   };
 }
 
-module.exports = { estimate, validate, SOURCE_LABEL };
+// (12/11) a composite dish needs no AI (server: no OpenAI key is fine for it)
+async function needsAI(body){
+  const v = validate(body);
+  if (v.error) return true;
+  await nutrition.init();
+  return !compositeCase(v.input);
+}
+
+module.exports = { estimate, validate, needsAI, SOURCE_LABEL };
