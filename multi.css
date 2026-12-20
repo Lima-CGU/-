@@ -265,3 +265,6 @@ button{ font: inherit; color: inherit; }
 .marker .num.st-draft{ background: rgba(255,255,255,.92); color: var(--purple-deep); }
 .marker .num.st-on{ background: var(--purple); color: #fff; }
 .marker .num.st-done{ background: var(--done-green); color: #fff; }
+
+/* 12/20: 總覽頁的編號一律實心（未改＝實心紫、改過＝綠），避免以為可以點；修改畫面不變 */
+.marker-static .num.st-on{ box-shadow: 0 1px 4px rgba(0,0,0,.25); }

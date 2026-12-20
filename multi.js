@@ -322,13 +322,13 @@
     if (mealCfg && mealCfg.image && oi.getAttribute('src') !== mealCfg.image) oi.src = mealCfg.image;
     const oo = $('mOverviewOverlay');
     oo.innerHTML = dishes.filter(d => d.onPhoto && d.x != null)
-      .map(d => `<span class="marker marker-static" style="left:${d.x}%;top:${d.y}%">${numHtml(d, d.firstEditAt ? 'done' : 'draft')}</span>`).join('');
+      .map(d => `<span class="marker marker-static" style="left:${d.x}%;top:${d.y}%">${numHtml(d, d.firstEditAt ? 'done' : 'on')}</span>`).join('');
     $('mOverviewTotal').innerHTML = totalHtml();
     $('mOverviewList').innerHTML = dishes.map(d => {
       const tg = fieldTagger(d);
       const ex = EXTRAS.map(e => extraText(d.extras[e.key]) ? `${e.label} ${extraText(d.extras[e.key])}` : '').filter(Boolean).join('、');
       return `<article class="saved-dish">
-        <div class="saved-head">${numHtml(d, d.firstEditAt ? 'done' : 'draft')}<b class="dish-name">${esc(d.name)}${d.onPhoto ? '' : ' <small>（補充）</small>'}</b>${modTag(d)}${kcalHtml(d)}</div>
+        <div class="saved-head">${numHtml(d, d.firstEditAt ? 'done' : 'on')}<b class="dish-name">${esc(d.name)}${d.onPhoto ? '' : ' <small>（補充）</small>'}</b>${modTag(d)}${kcalHtml(d)}</div>
         <dl class="ov">
           <dt>食材</dt><dd>${esc(d.ingredients.map(ingText).join('、') || '—')} ${tg('ing')}</dd>
           <dt>份量</dt><dd>${esc(amountText(d))}${d.leftover ? `（${esc(leftoverLabel(d.leftover))}）` : ''} ${tg('amount')}</dd>
