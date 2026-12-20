@@ -30,7 +30,7 @@ button{ font: inherit; color: inherit; }
 .btn-outline{ background: #fff; border: 1.5px solid var(--line); color: var(--ink); }
 .btn-full{ width: 100%; }
 .btn-big{ font-size: 18px; padding: 16px 40px; }
-.chip-btn{ border: 1.5px solid var(--purple); color: var(--purple); background: #fff; border-radius: 999px; padding: 5px 12px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.chip-btn{ border: 1.5px solid var(--purple); color: var(--purple); background: #fff; border-radius: 999px; padding: 10px 14px; min-height: 44px; font-size: 14px; font-weight: 600; cursor: pointer; }
 
 /* A */
 .start-body{ flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 24px; }
@@ -204,3 +204,19 @@ button{ font: inherit; color: inherit; }
 .draft-body .chat-log{ min-height: 60px; }
 [data-aid="2"] .dish-row, [data-aid="3"] .dish-row{ padding: 5px 8px; font-size: 14px; }
 [data-aid="2"] .photo img, [data-aid="3"] .photo img{ max-height: 24vh; }
+
+/* stage 2 + review fixes */
+.quick-btn{ min-height: 44px; min-width: 44px; }
+.tag{ min-height: 44px; }
+.marker::before{ content: ""; position: absolute; left: 50%; top: 14px; width: 48px; height: 48px; transform: translate(-50%, -50%); }
+.extra-dishes{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.clear-btn{ display: block; margin: 10px auto 0; border: 0; background: none; color: var(--ink-soft); text-decoration: underline; font-size: 14px; min-height: 44px; cursor: pointer; }
+.confirm-box{ margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.confirm-box p{ margin: 0 0 4px; font-size: 14px; color: var(--purple-deep); font-weight: 600; }
+.quick-btn.is-main{ background: var(--purple); color: #fff; }
+@media (max-height: 760px){
+  [data-aid="1"] .photo img{ max-height: 24vh; }
+  .tagcard{ padding: 8px; }
+  .tc-top{ gap: 6px; padding-bottom: 8px; }
+  .tagcard .stepper{ margin: 2px 0 6px; }
+}

@@ -52,9 +52,11 @@ function validateRecord(r){
   if (Buffer.byteLength(JSON.stringify(r)) > MAX_BYTES) throw new BadRequest('紀錄太大。');
 }
 
-async function saveRecord(db, body){
+async function saveRecord(db, body, { aiModel = null } = {}){
   const record = body && body.record;
   validateRecord(record);
+  // the model the backend runs (OPENAI_MODEL) is stamped here, never trusted from the page
+  record.aiModel = aiModel;
   const ref = db.collection(MULTI_MEALS).doc(record.id);
   const now = new Date().toISOString();
   return db.runTransaction(async tx => {

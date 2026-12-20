@@ -27,6 +27,7 @@ const PER_UNIT = { 白飯: 200, 炸雞腿: 300, 滷蛋: 70 };
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
   const uploads = [];
+  let multiDeployed = true;
   const chatBodies = [];
   await page.route('**/*', async route => {
     const req = route.request();
@@ -37,20 +38,26 @@ const PER_UNIT = { 白飯: 200, 炸雞腿: 300, 滷蛋: 70 };
       const b = JSON.parse(req.postData());
       return json({ status: 'ok', match: 'exact', matchedName: '示範項目', source: 'tfnd', kcal: PER_UNIT[b.name] || 100 });
     }
-    if (url.includes('/api/multi/chat') || url.includes('/api/chat')){
+    if (url.includes('/api/multi/chat')){
       const b = JSON.parse(req.postData());
       chatBodies.push({ url, ...b });
+      if (!multiDeployed) return route.fulfill({ status: 404, contentType: 'text/html', body: 'Cannot POST' });
       if (/滷蛋/.test(b.message)){
-        return json({ reply: '好的，白飯下面還有一顆滷蛋。', updates: [], notes: [],
-          newDishes: [{ name: '滷蛋', category: 'food', fields: {}, note: '' }], renameDishes: [], isClarification: false, offTopic: false,
-          suggestions: ['滷蛋吃完了', '還有別的', '沒有了'] });
+        return json({ reply: '好的。', ops: [{ op: 'addDish', no: null, name: '滷蛋', category: 'food', amount: 1, unit: '顆', cooking: null }],
+          question: null, isClarification: false, offTopic: false, suggestions: ['滷蛋吃完了', '還有別的', '沒有了'], model: 'mock-model' });
       }
       if (/高麗菜是炒的/.test(b.message)){
-        // the model also (wrongly) sends a salt number: the page must not use it
-        return json({ reply: '好的，高麗菜培根黑木耳是炒的，口味偏鹹。', updates: [{ no: 5, fields: { cookingMethod: '炒', salt: '1 茶匙' } }],
-          notes: [], newDishes: [], renameDishes: [], isClarification: false, offTopic: false, suggestions: ['比較油', '剩一些', '沒有了'] });
+        return json({ reply: '好的，高麗菜培根黑木耳是炒的，口味偏鹹，要這樣更新嗎？', ops: [{ op: 'cooking', no: 5, cooking: '炒' }, { op: 'level', no: 5, field: 'salt', level: '偏鹹' }],
+          question: null, isClarification: false, offTopic: false, suggestions: ['比較油', '剩一些', '沒有了'], model: 'mock-model' });
       }
-      return json({ reply: '好的。', updates: [], notes: [], newDishes: [], renameDishes: [], isClarification: false, offTopic: false });
+      return json({ reply: '好的。', ops: [], question: null, isClarification: false, offTopic: false, suggestions: [], model: 'mock-model' });
+    }
+    if (url.includes('/api/chat')){
+      const b = JSON.parse(req.postData());
+      chatBodies.push({ url, ...b });
+      // legacy answer, with a salt NUMBER the page must not use
+      return json({ reply: '好的，饅頭比較鹹。', updates: [{ no: 1, fields: { salt: '1 茶匙' } }], notes: [], newDishes: [{ name: '香腸', category: 'food', fields: {} }],
+        renameDishes: [], isClarification: false, offTopic: false, suggestions: ['吃了2個', '比較鹹'] });
     }
     if (url.includes('/api/multi/records')){ uploads.push(JSON.parse(req.postData()).record); return json({ ok: true }); }
     if (url.startsWith('https://xianghu-backend.onrender.com')) return json({ ok: true });
@@ -146,12 +153,21 @@ const PER_UNIT = { 白飯: 200, 炸雞腿: 300, 滷蛋: 70 };
   const egg = await page.evaluate(() => window.__multi.dishes.find(d => d.name === '滷蛋'));
   assert.strictEqual(egg.amount, 1); assert.strictEqual(egg.unit, '顆');
   assert.match(await page.textContent('#mChatLog'), /已填入：/);
+  assert.ok(chatBodies.some(b => b.url.includes('/api/multi/chat') && b.aid === 2));
+  // said again: no second 滷蛋
+  await page.fill('#mChatInput', '白飯下面有一顆滷蛋');
+  await page.click('#mSendBtn');
+  await page.waitForFunction(() => document.querySelectorAll('#mChatLog .msg-ai').length >= 2 && !document.querySelector('#mChatLog .is-waiting'));
+  assert.strictEqual(await page.evaluate(() => window.__multi.dishes.filter(d => d.name === '滷蛋').length), 1);
   await shot('08-aid2');
 
   // Aid 3: cooking + taste level (no number)
   await page.click('.aid-tab[data-aid="3"]');
   await page.fill('#mChatInput', '高麗菜是炒的，很鹹');
   await page.click('#mSendBtn');
+  await page.waitForSelector('.confirm-box [data-ok="1"]');
+  assert.strictEqual(await page.evaluate(() => window.__multi.dishes[4].cooking), '煮', 'Aid 3 waits for the confirmation');
+  await page.click('.confirm-box [data-ok="1"]');
   await page.waitForFunction(() => window.__multi.dishes[4].cooking === '炒');
   const cab = await page.evaluate(() => window.__multi.dishes[4]);
   assert.strictEqual(cab.extras.salt.level, '偏鹹');
@@ -172,6 +188,18 @@ const PER_UNIT = { 白飯: 200, 炸雞腿: 300, 滷蛋: 70 };
   assert.strictEqual(await page.textContent('#mPhotoTitle'), '第 2 餐');
   await page.click('#mPhotoNextBtn');
   await page.click('#mOverviewNextBtn');
+  // backend not deployed yet → the old /api/chat; still no salt number, 香腸 inside 饅頭 = an ingredient
+  multiDeployed = false;
+  await page.click('#mEditBtn');
+  await page.click('.aid-big[data-aid="2"]');
+  await page.fill('#mChatInput', '饅頭裡面包香腸，很鹹');
+  await page.click('#mSendBtn');
+  await page.waitForFunction(() => window.__multi.dishes[0].ingredients.length === 2);
+  const bun = await page.evaluate(() => window.__multi.dishes[0]);
+  assert.deepStrictEqual(bun.ingredients.map(i => i.name), ['饅頭', '香腸']);
+  assert.strictEqual(bun.extras.salt.level, '偏鹹'); assert.strictEqual(bun.extras.salt.amount, null);
+  assert.strictEqual(await page.evaluate(() => window.__multi.dishes.length), 6, 'no separate 香腸 dish');
+  assert.ok(!(await page.textContent('#mSuggest')).includes('2'), 'no number suggestions');
   await page.click('#mBackOverviewBtn');
   await page.click('#mOverviewNextBtn');
   await page.waitForSelector('[data-screen="end"]:not([hidden])');
@@ -194,7 +222,19 @@ const PER_UNIT = { 白飯: 200, 炸雞腿: 300, 滷蛋: 70 };
   assert.ok(A.aidSwitchCount >= 2);
   assert.deepStrictEqual(A.aidsUsed, [1, 2, 3]);
   assert.strictEqual(uploads[0].corrections.length, 0);
-  assert.deepStrictEqual(errors, []);
+  assert.ok(c.every(x => x.biasType !== undefined && 'infoType' in x), 'categories on every row');
+  assert.strictEqual(find('dish-add', 2).infoType, '隱藏食物');
+  assert.strictEqual(find('salt', 3).biasType, '口味');
+  assert.ok(find('cooking', 3).confirmed);
+  assert.strictEqual(A.aiModelSeen, 'mock-model');
+  assert.ok(uploads[2].corrections.some(x => x.field === 'ingredient-add' && x.hidden && x.infoType === '隱藏食物'));
+  // Aid 1 has no way to add a food: 改菜名 list holds names only, and the tag card has no text field
+  // reload after the end: stays on the end screen (no second round with the same pid)
+  await page.reload();
+  await page.click('#mStartBtn');
+  await page.waitForSelector('[data-screen="end"]:not([hidden])');
+  // the 404 of /api/multi/chat in the fallback step is expected (browser log only)
+  assert.deepStrictEqual(errors.filter(e => !/status of 404/.test(e)), []);
   console.log(`multi e2e OK — ${uploads.length} meals, ${c.length} corrections in meal A, screenshots in ${OUT}`);
   await browser.close();
 })().catch(e => { console.error(e); process.exit(1); });
