@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pictameal-shell-v52';
+const CACHE_NAME = 'pictameal-shell-v53';
 const APP_SHELL = [
   './',
   './index.html',

@@ -1,44 +1,65 @@
 /**
- * PICTAMEAL 多模態版（單一組）— multi.html only.
+ * PICTAMEAL 多模態版（單一組，12/17 論文表格範本）— multi.html only.
  * Completely separate from the three-group study (index.html / script.js):
  * its own screens, state, record shape, upload endpoint (/api/multi/records →
  * Firestore `multi_meals`) and localStorage keys (pictameal:multi:*).
- * It reuses the backend's /api/detect, /api/chat (Group B mode) and
- * /api/nutrition, and the shared field-defaults.js / voice-match.js.
  *
- * Field sources: ai_inferred (推測) / user_confirmed (✓ 確認) / user_edited (已修改).
- * A value the user set equal to the AI's original is "confirmed", any other
- * value the user set is "edited"; everything the AI or a preset filled in is
- * "inferred". 【多模態版暫定，待老師確認】
+ * Flow per meal (fixed order from multi/multi-config.json: 練習餐 → 第 1 餐 → 第 2 餐):
+ *   B photo → 總覽 (fixed AI draft) → D (photo + dishes) → 修改 → pick an Aid
+ *   (1 點選 / 2 語音打字輸入 / 3 對話, switchable at any time, one shared record)
+ *   → 回到總覽 → 完成 → next meal … → 已完成，謝謝您.
+ * The AI draft is NOT made from the photo: every participant sees the same
+ * pre-written draft (config), so corrections are comparable.
+ * Numbers marked 【待研究助理確認】 are placeholders.
  */
 (function (){
   'use strict';
   const BACKEND_URL = 'https://xianghu-backend.onrender.com';
   const FD = window.PictaFieldDefaults;
   const VM = window.PictaVoiceMatch;
+  const CAT = window.PictaMultiCategories;
+  const COMP = window.PictaComposite;
   const $ = id => document.getElementById(id);
+  const APP_VERSION = 'multi-v2-1217';
 
-  /* ---------- settings 【多模態版暫定，待老師確認】 ---------- */
-  const UNITS = ['份', '個', '克', '盤'];
-  const STEP = 0.5;                       // −／＋ step
+  /* ---------- settings 【待研究助理確認】 ---------- */
+  const STEP = 0.5;
   const MIN_AMOUNT = 0.5;
-  const GRAMS_MIN = 1, GRAMS_MAX = 2000;
-  const SIZE_TO_AMOUNT = { XS: 0.5, S: 0.75, M: 1, L: 1.5, XL: 2 }; // the chat's size → 份
-  const MAX_FOLLOWUPS = 2;
-  const FOLLOWUP_OPTIONS = [
-    { key: 'all', label: '全部', factor: 1 },
-    { key: 'half', label: '大約一半', factor: 0.5 },
-    { key: 'lt-half', label: '少於一半', factor: 1 / 3 }
+  const MAX_AMOUNT = 50;
+  const MAX_INGREDIENTS = 3;               // tags shown per dish (Aid 2/3 may add up to MAX_INGREDIENTS_AI)
+  const MAX_INGREDIENTS_AI = 5;
+  const COOKING = ['炒', '炸', '蒸', '煮', '烤', '滷', '煎', '燉', '生食'];
+  const COOKING_TO_API = { 煮: '水煮' };   // our label → /api/nutrition's value
+  const COOKING_FROM_API = { 水煮: '煮', 燒烤: '烤', 烘焙: '烤', 沙拉: '生食' };
+  const LEFTOVER = [
+    { key: 'none', label: '全吃完', eaten: 1 },
+    { key: 'some', label: '剩一些', eaten: 0.75 },
+    { key: 'half', label: '剩一半', eaten: 0.5 },
+    { key: 'lots', label: '剩很多', eaten: 0.25 }
   ];
-  const FOLLOWUP_TEXT = [
-    (no, name) => `最後確認一件事（熱量影響最大）：${circled(no)} ${name} 大約吃了多少？`,
-    (no, name) => `再確認一件事（熱量第二高）：${circled(no)} ${name} 大約吃了多少？`
+  const EXTRAS = [
+    { key: 'oil', label: '油', units: ['匙', '克'] },
+    { key: 'salt', label: '鹽', units: ['匙', '克'] },
+    { key: 'sugar', label: '糖', units: ['匙', '克'] }
   ];
-  const FIRST_MESSAGE = n => `我看到 ${n} 樣食物。點數字可以改數量；名稱、份量、口味或沒拍到的，直接說或打字告訴我。`;
-  const FRACTION_WORDS = [
-    ['三分之一', 1 / 3], ['三分之二', 2 / 3], ['四分之一', 0.25], ['四分之三', 0.75], ['一半', 0.5], ['半', 0.5]
-  ];
-  const UNIT_WORDS = { 碗: '份', 份: '份', 盤: '盤', 個: '個', 顆: '個', 塊: '個', 片: '個', 隻: '個' };
+  const UNITS_BY_TYPE = {
+    staple: ['碗', '盤', '份', '個', '片', '克'],
+    protein: ['隻', '片', '個', '顆', '條', '份', '盤', '克'],
+    vegetable: ['盤', '份', '碗', '克'],
+    soup: ['碗', '杯', '份', '克'],
+    fruit: ['顆', '片', '個', '份', '克'],
+    beverage: ['杯', '克'],
+    snack: ['個', '片', '份', '克'],
+    other: ['份', '個', '碗', '盤', '克']
+  };
+  const INGREDIENT_UNITS = ['份', '個', '顆', '片', '條', '匙', '克'];
+  const COUNT_UNITS = ['個', '顆', '片', '隻', '條'];
+  const AIDS = { 1: '點選', 2: '語音打字輸入', 3: '對話' };
+  const SWEETNESS = ['無糖', '微糖', '半糖', '全糖'];             // drinks only
+  const SWEET_TO_API = { 無糖: '無糖', 微糖: '微糖(四分之一)', 半糖: '半糖', 全糖: '全糖' };
+  const MERGE_MS = 2500;
+  const GRAM_STEP = 10;                    // −／＋ in 克 【待研究助理確認】
+  const stepOf = unit => (unit === '克' ? GRAM_STEP : STEP);                   // −／＋ taps on the same field within this time = one correction
 
   /* ---------- URL params (own storage keys; never the three-group keys) ---------- */
   function param(name, key, re, fallback){
@@ -50,41 +71,32 @@
   }
   const PID = param('pid', 'pictameal:multi:pid', /^[A-Za-z0-9_-]{1,40}$/, 'TEST');
   const MEAL_ID = param('meal', 'pictameal:multi:mealId', /^[A-Za-z0-9_-]{1,20}$/, '');
-  const APP_VERSION = 'multi-v1';
+  const PROGRESS_KEY = 'pictameal:multi:progress';
 
   /* ---------- state ---------- */
   let config = null;
-  let picked = null;            // config photo
-  let photoDataUrl = '';
+  let session = null;      // { id, pid, next }
+  let mealCfg = null;
+  let meal = null;         // the running meal record-in-progress
   let dishes = [];
-  let meal = null;              // the running meal (times, corrections, chat, …)
-  let busy = false;
-  let voiceRaw = null;          // last transcript put into the box (null = typed)
-  let currentTranscript = null; // the transcript of the message being applied
-  let contextNo = null;
-  let followQueue = [];
-  let followActive = null;
-  let following = false;        // 完成 pressed: follow-ups running until the save
-  let savedRecord = null;
+  let aid = null;          // 1 / 2 / 3 / null
+  let selectedNo = null;   // Aid 1 selected dish
+  let tab = null;          // Aid 1 active tag: 'amount' | 'ing:i' | 'cooking' | 'other' | 'extra:oil' …
+  let chatBusy = false;    // an Aid 2 / 3 message is waiting for the AI
+  let finishing = false;   // 完成 is saving
+  const CHAT_TIMEOUT_MS = 25000;
+  let voiceRaw = null;
   const nutritionCache = new Map();
 
   const nowIso = () => new Date().toISOString();
   const sec = (a, b) => (a && b ? Math.round((Date.parse(b) - Date.parse(a)) / 100) / 10 : null);
+  const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
   function circled(n){ return n >= 1 && n <= 20 ? String.fromCharCode(0x245F + n) : `(${n})`; }
-
-  function newMeal(){
-    return {
-      id: 'mm-' + (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2)),
-      times: { startedAt: nowIso(), cardReopens: [] },
-      corrections: [], followups: [], messages: [], events: []
-    };
-  }
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
   function logEvent(event, detail){
     if (!meal) return;
-    meal.events.push({ event, at: nowIso(), t: sec(meal.times.startedAt, nowIso()), ...(detail ? { detail } : {}) });
+    meal.events.push({ event, at: nowIso(), t: sec(meal.times.startedAt, nowIso()), ...(aid ? { aid } : {}), ...(detail ? { detail } : {}) });
   }
-
-  /* ---------- screens ---------- */
   function show(name){
     document.querySelectorAll('.screen').forEach(s => { s.hidden = s.dataset.screen !== name; });
     logEvent('page_view', { page: name });
@@ -96,9 +108,9 @@
     toast.timer = setTimeout(() => { t.hidden = true; }, 2200);
   }
 
-  /* ---------- config: the demo set, or ?photoset=private (local only) ---------- */
+  /* ---------- config ---------- */
   async function loadConfig(){
-    // ?photoset=private → the RA's own Study 1 set (multi-private/, never in the repo)
+    // ?photoset=private → the RA's own copy in multi-private/ (never in the repo)
     let usePrivate = false;
     try { usePrivate = new URLSearchParams(location.search).get('photoset') === 'private'; } catch (e){ /* */ }
     for (const url of usePrivate ? ['multi-private/multi-config.json', 'multi/multi-config.json'] : ['multi/multi-config.json']){
@@ -106,204 +118,108 @@
         const res = await fetch(url, { cache: 'no-cache' });
         if (!res.ok) continue;
         const c = await res.json();
-        if (c && Array.isArray(c.photos) && c.photos.length){
-          const base = url.slice(0, url.lastIndexOf('/') + 1);
-          // a private config's images are relative to its own folder
-          c.photos.forEach(p => { if (url.startsWith('multi-private/') && !/^(https?:|\/|multi-private\/)/.test(p.image)) p.image = base + p.image; });
+        if (c && Array.isArray(c.meals) && c.meals.length){
+          if (url.startsWith('multi-private/')) c.meals.forEach(m => { if (!/^(https?:|\/|multi)/.test(m.image)) m.image = 'multi-private/' + m.image; });
           return c;
         }
       } catch (e){ /* try the next */ }
     }
-    return { demo: true, photos: [] };
+    return { meals: [], nameChoices: {} };
   }
 
-  /* ---------- A → B ---------- */
-  $('mStartBtn').addEventListener('click', () => {
-    meal = newMeal();
-    logEvent('start');
-    renderGrid();
-    show('pick');
-  });
-
-  function renderGrid(){
-    $('mDemoTag').hidden = !config.demo;
-    const grid = $('mGrid');
-    grid.innerHTML = '';
-    picked = null;
-    $('mUsePhotoBtn').disabled = true;
-    config.photos.forEach((p, i) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'grid-item';
-      b.innerHTML = `<img alt=""><span>${i + 1}</span>`;
-      b.querySelector('img').src = p.image;
-      b.setAttribute('aria-label', p.title || `照片 ${i + 1}`);
-      b.addEventListener('click', () => {
-        picked = p;
-        grid.querySelectorAll('.grid-item').forEach(x => x.classList.toggle('is-picked', x === b));
-        $('mUsePhotoBtn').disabled = false;
-        logEvent('photo_tapped', { photoId: p.id });
-      });
-      grid.appendChild(b);
-    });
-  }
-
-  function cardHtml(p){
-    const items = (p.card || []).map(t => `<li>${esc(t)}</li>`).join('');
-    return `<h3>情境卡・${esc(p.title || '')}${config.demo ? ' <span class="demo-tag">示範</span>' : ''}</h3>
-      <p class="card-lead">照片看不到的資訊：</p><ul>${items}</ul>`;
-  }
-
-  $('mUsePhotoBtn').addEventListener('click', () => {
-    if (!picked) return;
-    meal.photo = { id: picked.id, title: picked.title || '', image: picked.image, demo: !!config.demo };
-    meal.times.photoPickedAt = nowIso();
-    logEvent('photo_picked', { photoId: picked.id });
-    $('mCardPhoto').src = picked.image;
-    $('mScenarioCard').innerHTML = cardHtml(picked);
-    meal.times.cardShownAt = nowIso();
-    show('card');
-  });
-  $('mCardBackBtn').addEventListener('click', () => { logEvent('back', { from: 'card' }); show('pick'); });
-
-  /* ---------- C → D: detection ---------- */
-  $('mConfirmBtn').addEventListener('click', async () => {
-    meal.times.cardConfirmedAt = nowIso();
-    meal.times.cardViewSec = sec(meal.times.cardShownAt, meal.times.cardConfirmedAt);
-    logEvent('card_confirmed');
-    dishes = []; contextNo = null; followQueue = []; followActive = null;
-    $('mChatLog').innerHTML = '';
-    $('mPhotoImg').src = picked.image;
-    renderDraft();
-    show('draft');
-    const wait = addMessage('ai', '', { waiting: true });
+  /* ---------- session progress (a reload resumes at the same meal) ---------- */
+  function loadProgress(){
     try {
-      photoDataUrl = await toJpeg(picked.image);
-      meal.times.aiRequestAt = nowIso();
-      const res = await fetch(`${BACKEND_URL}/api/detect`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageBase64: photoDataUrl })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'detect failed');
-      dishes = (data.dishes || []).map((d, i) => draftDish(d, i + 1));
-      meal.aiDraft = dishes.map(d => ({ no: d.no, name: d.name, confidence: d.confidence, amount: d.amount, unit: d.unit, cooking: d.cooking, foodType: d.foodType }));
-      meal.times.draftAt = nowIso();
-      wait.remove();
-      addMessage('ai', FIRST_MESSAGE(dishes.length));
-      logEvent('draft_displayed', { dishes: dishes.length });
-    } catch (err){
-      meal.times.draftAt = nowIso();
-      meal.aiDraftFailed = true;
-      wait.remove();
-      addMessage('ai', '自動辨識暫時失敗，可以直接說或打字告訴我吃了什麼、吃了多少。');
-      logEvent('draft_failed', { reason: String(err && err.message || err).slice(0, 80) });
-    }
-    $('mDoneBtn').disabled = false;
-    renderDraft();
-    dishes.forEach(updateNutrition);
-  });
-
-  function toJpeg(src){
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => {
-        const scale = Math.min(1, 1024 / Math.max(img.naturalWidth || 800, img.naturalHeight || 600));
-        const c = document.createElement('canvas');
-        c.width = Math.round((img.naturalWidth || 800) * scale);
-        c.height = Math.round((img.naturalHeight || 600) * scale);
-        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-        resolve(c.toDataURL('image/jpeg', 0.8));
-      };
-      img.onerror = () => reject(new Error('image load failed'));
-      img.src = src;
-    });
+      const p = JSON.parse(localStorage.getItem(PROGRESS_KEY) || 'null');
+      if (p && p.pid === PID && Number.isInteger(p.next) && typeof p.id === 'string') return p;
+    } catch (e){ /* */ }
+    return null;
   }
+  function saveProgress(){ try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(session)); } catch (e){ /* */ } }
 
   /* ---------- a dish ---------- */
-  function presetFor(name, foodType, category){
-    const d = FD.defaultsFor(name, foodType, category);
-    return {
-      cookingMethod: d.cookingMethod || null,
-      sugar: d.sugar || null,
-      salt: d.salt || null,
-      seasonings: FD.seasoningsApply(foodType, category) ? FD.SEASONING_DEFAULT.slice() : null
-    };
-  }
-  function defaultUnit(d){
-    if (d.count) return '個';
-    return d.foodType === 'vegetable' || d.foodType === 'protein' ? '盤' : '份'; // 【待老師確認】
-  }
   function draftDish(raw, no){
     const category = raw.category === 'beverage' ? 'beverage' : 'food';
     const foodType = FD.normalizeFoodType(raw.foodType, category);
-    const f = presetFor(raw.name, foodType, category);
+    const ings = (raw.ingredients || []).slice(0, MAX_INGREDIENTS).map(n => ({ name: String(n), amount: null, unit: null, origin: 'draft' }));
     const d = {
-      no, name: raw.name, category, foodType, onPhoto: true, origin: 'ai',
-      confidence: raw.confidence, box: { x: raw.x, y: raw.y, w: raw.w, h: raw.h },
-      aiCount: raw.count || null, countUnit: raw.countUnit || null,
-      amount: raw.count || 1, unit: null,
-      cookingMethod: f.cookingMethod, sugar: f.sugar, salt: f.salt, seasonings: f.seasonings, tasteText: null,
-      notes: [],
-      src: { name: 'ai_inferred', amount: 'ai_inferred', cooking: 'ai_inferred', taste: 'ai_inferred' },
-      nut: null
+      no, name: raw.name, category, foodType, x: raw.x, y: raw.y, onPhoto: true, origin: 'draft',
+      amount: Number(raw.amount) || 1, unit: raw.unit || unitsFor({ foodType })[0],
+      cooking: category === 'beverage' ? null : (raw.cooking || null),
+      sweetness: category === 'beverage' && SWEETNESS.includes(raw.sweetness) ? raw.sweetness : null,
+      ingredients: ings, leftover: null,
+      extras: { oil: blankExtra(), salt: blankExtra(), sugar: blankExtra() },
+      notes: [], nut: null
     };
-    d.unit = defaultUnit({ count: raw.count, foodType });
-    d.ai = { name: d.name, amount: d.amount, unit: d.unit, cooking: d.cookingMethod, taste: tasteText(d) };
+    d.draft = snapshot(d);
     return d;
   }
-  function hasCooking(d){ return FD.applicableFields(d.foodType, d.category).includes('cookingMethod'); }
-  function hasTaste(d){ return d.foodType !== 'fruit'; }
-  function tasteText(d){
-    if (d.tasteText) return d.tasteText;
-    if (d.category === 'beverage' || d.foodType === 'beverage') return d.sugar || '無糖';
-    const parts = [];
-    const seas = (d.seasonings || []).filter(s => s !== FD.SEASONING_NONE);
-    parts.push(...seas);
-    if (d.saltSaid && d.salt) parts.push(d.salt === '無鹽' ? '無鹽' : `鹽 ${d.salt}`);
-    if (d.sugarSaid && d.sugar && d.sugar !== '無糖') parts.push(d.sugar);
-    return parts.length ? parts.join('、') : (d.seasonings ? FD.SEASONING_NONE : '');
+  function blankExtra(){ return { amount: null, unit: null, level: null }; }
+  function snapshot(d){
+    return { name: d.name, amount: d.amount, unit: d.unit, amountText: amountText(d), cooking: d.cooking, sweetness: d.sweetness || null,
+      ingredients: d.ingredients.map(i => i.name), leftover: d.leftover,
+      oil: extraText(d.extras.oil), salt: extraText(d.extras.salt), sugar: extraText(d.extras.sugar) };
   }
-  function fmtAmount(a, unit){
-    if (unit === '克') return `${Math.round(a)} 克`;
+  const unitsFor = d => UNITS_BY_TYPE[d.foodType] || UNITS_BY_TYPE.other;
+  function fmtNum(a){
+    if (a == null) return '—';
     const whole = Math.floor(a + 1e-6);
     const rem = a - whole;
-    const fr = [[0, ''], [0.25, '¼'], [1 / 3, '⅓'], [0.5, '½'], [2 / 3, '⅔'], [0.75, '¾']]
-      .find(([v]) => Math.abs(rem - v) < 0.02);
-    const txt = fr ? `${whole || ''}${fr[1]}` || '0' : String(Math.round(a * 10) / 10);
-    return `${txt} ${unit}`;
+    if (Math.abs(rem - 0.5) < 0.01) return whole ? `${whole}½` : '½';
+    return String(Math.round(a * 100) / 100);
   }
+  const fmtAmount = (a, unit) => (a == null ? '未填' : `${fmtNum(a)} ${unit || ''}`.trim());
   const amountText = d => fmtAmount(d.amount, d.unit);
-  const fieldValue = (d, field) => field === 'name' ? d.name : field === 'amount' ? amountText(d)
-    : field === 'cooking' ? (d.cookingMethod || '') : field === 'taste' ? tasteText(d) : '';
-  const aiValue = (d, field) => !d.ai ? null : field === 'amount' ? fmtAmount(d.ai.amount, d.ai.unit) : d.ai[field];
+  function extraText(e){
+    if (!e) return '';
+    const parts = [];
+    if (e.amount != null) parts.push(fmtAmount(e.amount, e.unit));
+    if (e.level) parts.push(e.level);
+    return parts.join('，');
+  }
+  const leftoverLabel = k => (LEFTOVER.find(l => l.key === k) || {}).label || '';
+  const ingText = i => (i.amount == null ? i.name : `${i.name} ${fmtAmount(i.amount, i.unit)}`);
 
-  /** Record one change (or a confirmation) and set the field's source. */
-  function noteChange(d, field, before, method, phase, extra){
-    const after = fieldValue(d, field);
-    const confirm = before === after;
-    if (['name', 'amount', 'cooking', 'taste'].includes(field)){
-      d.src[field] = d.origin === 'ai' && after !== aiValue(d, field) ? 'user_edited' : 'user_confirmed';
+  /* ---------- corrections (one row per field change) ---------- */
+  function addCorrection(d, field, from, to, via, extra){
+    if (from === to) return null;
+    const at = nowIso();
+    const last = meal.corrections[meal.corrections.length - 1];
+    // −／＋ taps in a row on the same field (same Aid, nothing else in between): one correction,
+    // from = before the first tap, startAt = first tap, at = last tap
+    if (via === 'tap' && extra && extra.stepper && last && last.stepper && last.via === 'tap' && last.aid === aid
+        && last.dishNo === (d && d.no) && last.field === field && Date.parse(at) - Date.parse(last.at) < MERGE_MS
+        && meal.lastActionSeq === last.seq){
+      last.to = to; last.at = at; last.t = sec(meal.times.startedAt, at); last.taps = (last.taps || 1) + 1;
+      last.netZero = last.from === last.to;   // kept (and flagged) so the dish's edit times stay true
+      Object.assign(last, CAT.categorize(last));
+      touchDish(d, at);
+      return last;
     }
-    meal.corrections.push({
-      at: nowIso(), t: sec(meal.times.startedAt, nowIso()), phase,
-      dishNo: d.no, dishName: d.name, field, from: before, to: after, method,
-      kind: confirm ? 'confirm' : 'edit', source: d.src[field] || null,
-      ...(method === 'voice' && currentTranscript ? { voiceTranscript: currentTranscript } : {}), ...(extra || {})
-    });
+    const c = { seq: meal.corrections.length + 1, at, startAt: at, t: sec(meal.times.startedAt, at), aid, via,
+      dishNo: d ? d.no : null, dishName: d ? d.name : null, dishDraftName: d && d.draft ? d.draft.name : null,
+      field, from, to, ...(extra || {}) };
+    Object.assign(c, CAT.categorize(c));
+    meal.corrections.push(c);
+    meal.lastActionSeq = c.seq;
+    touchDish(d, at);
+    return c;
   }
-  function logCorrection(d, field, from, to, method, phase, kind, extra){
-    meal.corrections.push({ at: nowIso(), t: sec(meal.times.startedAt, nowIso()), phase,
-      dishNo: d ? d.no : null, dishName: d ? d.name : null, field, from, to, method, kind,
-      ...(method === 'voice' && currentTranscript ? { voiceTranscript: currentTranscript } : {}), ...(extra || {}) });
+  function touchDish(d, at){
+    if (!d) return;
+    d.firstEditAt = d.firstEditAt || at;
+    d.lastEditAt = at;
+    (d.aidsUsed = d.aidsUsed || []).includes(aid) || d.aidsUsed.push(aid);
   }
 
-  /* ---------- nutrition (per unit from the backend, × amount here) ---------- */
-  function nutritionPayload(d, withCount){
-    const body = { name: d.name, category: d.category, foodType: d.foodType, size: 'M',
-      cookingMethod: d.cookingMethod || undefined, sugar: d.sugar || undefined, salt: d.salt || undefined };
+  /* ---------- nutrition (per unit from the backend × amount × eaten share) ---------- */
+  function nutritionPayload(d, countUnit){
+    const body = { name: d.name, category: d.category, foodType: d.foodType, size: 'M' };
+    if (d.cooking) body.cookingMethod = COOKING_TO_API[d.cooking] || d.cooking;
+    if (d.category === 'beverage' && d.sweetness) body.sugar = SWEET_TO_API[d.sweetness];
     if (d.unit === '克') body.portionGrams = Math.round(d.amount);
-    else if (d.unit === '個' || withCount) { body.count = 1; body.countUnit = d.countUnit || withCount || '個'; }
+    else if (COUNT_UNITS.includes(d.unit) || countUnit){ body.count = 1; body.countUnit = countUnit || d.unit; }
+    if (d.ratio && COMP && COMP.compositeFor(d.name)){ body.compositeRatio = d.ratio; body.compositeRatioSource = 'user'; }
     return body;
   }
   async function fetchNutrition(body){
@@ -325,148 +241,380 @@
     let r = await fetchNutrition(nutritionPayload(d));
     if (r.status === 'needs-count') r = await fetchNutrition(nutritionPayload(d, r.countUnit || '個'));
     if (d.nutToken !== token) return;
-    const factor = d.unit === '克' ? 1 : d.amount;
-    const n = v => (typeof v === 'number' && isFinite(v) ? Math.round(v * factor * 10) / 10 : null);
     d.nut = r.status === 'ok'
-      ? { status: 'ok', kcal: Math.round(r.kcal * factor), proteinG: n(r.proteinG), fatG: n(r.fatG), carbohydrateG: n(r.carbohydrateG),
-          perUnitKcal: r.kcal, matchedName: r.matchedName || null, source: r.source || null, match: r.match || null }
+      ? { status: 'ok', perUnitKcal: r.kcal, matchedName: r.matchedName || null, source: r.source || null, match: r.match || null }
       : { status: r.status || 'failed' };
     renderAll();
-    afterSavedEdit(); // a saved record gets the new numbers too
   }
-  const kcalOf = d => (d.nut && d.nut.status === 'ok' ? d.nut.kcal : null);
-
-  /* ---------- D rendering ---------- */
-  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+  function eatenShare(d){ const l = LEFTOVER.find(x => x.key === d.leftover); return l ? l.eaten : 1; }
+  function kcalOf(d){
+    if (!d.nut || d.nut.status !== 'ok' || d.amount == null) return null;
+    const factor = d.unit === '克' ? 1 : d.amount;
+    return Math.round(d.nut.perUnitKcal * factor * eatenShare(d));
+  }
   function kcalHtml(d){
     if (!d.nut || d.nut.status === 'loading') return '<span class="kcal muted">計算中…</span>';
-    if (d.nut.status === 'ok') return `<span class="kcal">${d.nut.kcal} kcal</span>`;
-    return '<span class="kcal muted">無法估算</span>';
+    const k = kcalOf(d);
+    return k == null ? '<span class="kcal muted">無法估算</span>' : `<span class="kcal">${k} kcal</span>`;
   }
+  function totalHtml(){
+    const known = dishes.map(kcalOf).filter(v => v != null);
+    const loading = dishes.some(d => d.nut && d.nut.status === 'loading');
+    if (!dishes.length) return '';
+    if (loading && !known.length) return '<span>整餐熱量</span><b>…</b>';
+    return `<span>整餐熱量</span><b>${known.reduce((a, b) => a + b, 0)}</b><span>kcal（估算值）</span>`;
+  }
+
+  /* ---------- start → meals ---------- */
+  $('mStartBtn').addEventListener('click', () => {
+    session = loadProgress() || { id: 'ms-' + uid(), pid: PID, next: 0 };
+    if (session.next >= config.meals.length){ finishSession(); return; }   // a new pid (?pid=…) starts a new round
+    saveProgress();
+    startMeal();
+  });
+
+  function startMeal(){
+    mealCfg = config.meals[session.next];
+    if (!mealCfg){ finishSession(); return; }
+    aid = null; selectedNo = null; tab = null;
+    stopVoice();
+    chatBusy = false;
+    meal = {
+      id: 'mm-' + uid(),
+      times: { startedAt: nowIso() },
+      corrections: [], aidSwitches: [], messages: [], events: [], dwell: {}, suggestions: {}, askedCount: 0, aiModel: null
+    };
+    dishes = (mealCfg.dishes || []).map((d, i) => draftDish(d, i + 1));
+    meal.draft = dishes.map(d => ({ no: d.no, ...d.draft }));
+    $('mPhotoTitle').textContent = mealCfg.label || '';
+    $('mMealStep').textContent = `${session.next + 1} / ${config.meals.length}`;
+    $('mMealPhoto').src = mealCfg.image;
+    $('mPhotoImg').src = mealCfg.image;
+    $('mChatLog').innerHTML = '';
+    show('photo');
+    logEvent('meal_started', { mealKind: mealCfg.kind, index: session.next });
+    dishes.forEach(updateNutrition);
+  }
+  $('mPhotoNextBtn').addEventListener('click', () => {
+    meal.times.overviewAt = nowIso();
+    logEvent('photo_next');
+    openOverview();
+  });
+
+  /* ---------- 總覽 ---------- */
+  function openOverview(){
+    const visited = !!meal.times.draftEnteredAt;
+    $('mOverviewStep').textContent = mealCfg.label || '';
+    $('mOverviewNextBtn').textContent = visited ? '完成' : '下一步';
+    $('mOverviewEditBtn').hidden = !visited;
+    renderOverview();
+    show('overview');
+  }
+  function renderOverview(){
+    $('mOverviewTotal').innerHTML = totalHtml();
+    $('mOverviewList').innerHTML = dishes.map(d => {
+      const ex = EXTRAS.map(e => extraText(d.extras[e.key]) ? `${e.label} ${extraText(d.extras[e.key])}` : '').filter(Boolean).join('、');
+      return `<article class="saved-dish">
+        <div class="saved-head"><span class="num">${d.no}</span><b class="dish-name">${esc(d.name)}${d.onPhoto ? '' : ' <small>（補充）</small>'}</b>${kcalHtml(d)}</div>
+        <dl class="ov">
+          <dt>食材</dt><dd>${esc(d.ingredients.map(ingText).join('、') || '—')}</dd>
+          <dt>份量</dt><dd>${esc(amountText(d))}${d.leftover ? `（${esc(leftoverLabel(d.leftover))}）` : ''}</dd>
+          ${d.category === 'beverage' ? `<dt>甜度</dt><dd>${esc(d.sweetness || '未填')}</dd>` : `<dt>烹調</dt><dd>${esc(d.cooking || '—')}</dd>`}
+          ${ex ? `<dt>其他</dt><dd>${esc(ex)}</dd>` : ''}
+          ${d.notes.length ? `<dt>備註</dt><dd>${esc(d.notes.join('；'))}</dd>` : ''}
+        </dl></article>`;
+    }).join('');
+  }
+  $('mOverviewNextBtn').addEventListener('click', () => {
+    if (!meal.times.draftEnteredAt){ enterDraft(); return; }
+    finishMeal();
+  });
+  $('mOverviewEditBtn').addEventListener('click', () => { if (finishing) return; logEvent('overview_edit_again'); enterDraft(); });
+
+  /* ---------- D ---------- */
+  function enterDraft(){
+    if (finishing) return;
+    const first = !meal.times.draftEnteredAt;
+    meal.times.draftEnteredAt = meal.times.draftEnteredAt || nowIso();
+    $('mDraftTitle').textContent = mealCfg.label || '這一餐';
+    if (first){ setAid(null); }
+    else setAid(aid);
+    if (aid === 1 && selectedNo != null) meal.dwellStart = { no: selectedNo, at: Date.now() };
+    show('draft');
+    renderDraft();
+  }
+  $('mBackOverviewBtn').addEventListener('click', () => {
+    stopDwell();
+    logEvent('back_to_overview');
+    openOverview();
+  });
+  $('mEditBtn').addEventListener('click', () => {
+    logEvent('edit_pressed');
+    $('mEditStart').hidden = true;
+    $('mAidPick').hidden = false;
+  });
+  document.querySelectorAll('.aid-big, .aid-tab').forEach(b => b.addEventListener('click', () => {
+    const next = Number(b.dataset.aid);
+    if (next === aid) return;
+    switchAid(next, b.classList.contains('aid-tab') ? 'switch' : 'pick');
+  }));
+  function switchAid(next, how){
+    const at = nowIso();
+    meal.aidSwitches.push({ at, t: sec(meal.times.startedAt, at), from: aid, to: next, how });
+    logEvent('aid_selected', { from: aid, to: next, how });
+    meal.lastActionSeq = null;
+    stopVoice();
+    stopDwell();
+    setAid(next);
+    renderDraft();
+  }
+  function setAid(next){
+    aid = next;
+    const draft = document.querySelector('[data-screen="draft"]');
+    draft.dataset.aid = next || '';
+    $('mAidSwitch').hidden = !next;
+    document.querySelectorAll('.aid-tab').forEach(t => {
+      t.classList.toggle('is-on', Number(t.dataset.aid) === next);
+      t.setAttribute('aria-selected', Number(t.dataset.aid) === next ? 'true' : 'false');
+    });
+    $('mEditStart').hidden = !!next;
+    $('mAidPick').hidden = true;
+    $('mAid1Hint').hidden = next !== 1;
+    $('mTagCard').hidden = next !== 1 || selectedNo == null;
+    $('mChatLog').hidden = !(next === 2 || next === 3);
+    $('mChatFoot').hidden = !(next === 2 || next === 3);
+    $('mChatInput').placeholder = next === 2 ? '說出或打出食物與份量，例如：白飯只吃半碗' : '跟 AI 說哪裡要改';
+    if (next !== 1) selectedNo = null;
+    renderSuggestions(next === 2 || next === 3 ? ((meal.suggestions || {})[next] || []) : []);
+  }
+
   function renderDraft(){
     const ov = $('mOverlay');
     ov.innerHTML = '';
-    dishes.filter(d => d.onPhoto && d.box).forEach(d => {
+    dishes.filter(d => d.onPhoto && d.x != null).forEach(d => {
       const m = document.createElement('button');
       m.type = 'button';
-      m.className = 'marker';
-      m.style.left = `${d.box.x + d.box.w / 2}%`;
-      m.style.top = `${d.box.y + d.box.h / 2}%`;
+      m.className = 'marker' + (d.no === selectedNo ? ' is-on' : '') + (d.lastEditAt ? ' is-done' : '');
+      m.style.left = `${d.x}%`;
+      m.style.top = `${d.y}%`;
+      m.setAttribute('aria-label', `${d.no} ${d.name}`);
       m.innerHTML = `<span class="num">${d.no}</span><span class="label">${esc(d.name)}</span>`;
-      m.addEventListener('click', () => openAmount(d, 'marker'));
+      m.addEventListener('click', () => onMarker(d));
       ov.appendChild(m);
     });
+    const extra = dishes.filter(d => !d.onPhoto || d.x == null);
+    $('mExtraDishes').hidden = aid !== 1 || !extra.length;
+    $('mExtraDishes').innerHTML = extra.map(d => `<button type="button" class="tag${d.no === selectedNo ? ' is-on' : ''}" data-no="${d.no}">${d.no} ${esc(d.name)}</button>`).join('');
+    $('mExtraDishes').querySelectorAll('[data-no]').forEach(b => b.addEventListener('click', () => onMarker(dishes.find(x => x.no === Number(b.dataset.no)))));
     const list = $('mDishList');
-    list.innerHTML = '';
-    dishes.forEach(d => {
-      const li = document.createElement('li');
-      li.innerHTML = `<button type="button" class="dish-row"><span class="num">${d.no}</span>
-        <span class="name">${esc(d.name)}${d.onPhoto ? '' : ' <small>（補充）</small>'}</span>
-        <span class="amount-tag">${esc(amountText(d))}</span>${kcalHtml(d)}</button>`;
-      li.querySelector('button').addEventListener('click', () => openAmount(d, 'list'));
-      list.appendChild(li);
-    });
-    renderTotal();
-  }
-  function renderTotal(){
-    const known = dishes.map(kcalOf).filter(v => v != null);
-    const loading = dishes.some(d => d.nut && d.nut.status === 'loading');
-    $('mTotal').innerHTML = !dishes.length ? '' : loading && !known.length ? '整餐熱量 計算中…'
-      : `整餐熱量 <b>${known.reduce((a, b) => a + b, 0)}</b> kcal <small>估算值</small>`;
+    list.hidden = aid === 1;
+    list.innerHTML = dishes.map(d => `<li class="dish-row${d.no === selectedNo ? ' is-on' : ''}">
+      <span class="num">${d.no}</span>
+      <span class="name">${esc(d.name)}${d.onPhoto ? '' : ' <small>（補充）</small>'}
+        <small class="ings">${esc(d.ingredients.map(ingText).join('、'))}${d.cooking ? `・${esc(d.cooking)}` : ''}${d.sweetness ? `・${esc(d.sweetness)}` : ''}${d.leftover ? `・${esc(leftoverLabel(d.leftover))}` : ''}${EXTRAS.map(e => extraText(d.extras[e.key]) ? `・${e.label} ${esc(extraText(d.extras[e.key]))}` : '').join('')}${d.plate ? `・盤子${esc(d.plate)}` : ''}</small></span>
+      <span class="amount-tag">${esc(amountText(d))}</span>${kcalHtml(d)}</li>`).join('');
+    if (aid === 1) renderTagCard();
   }
   function renderAll(){
-    if (!$('mDraftBody').closest('.screen').hidden) renderDraft();
-    if (savedRecord && !document.querySelector('[data-screen="saved"]').hidden) renderSaved();
+    if (!document.querySelector('[data-screen="draft"]').hidden) renderDraft();
+    if (!document.querySelector('[data-screen="overview"]').hidden) renderOverview();
   }
 
-  /* ---------- chat log ---------- */
-  function addMessage(role, text, opts = {}){
-    const log = $('mChatLog');
-    const el = document.createElement('div');
-    el.className = `msg msg-${role}${opts.waiting ? ' is-waiting' : ''}`;
-    el.innerHTML = opts.waiting ? '<span class="dots"><i></i><i></i><i></i></span> 正在整理' : esc(text);
-    if (opts.options){
-      const row = document.createElement('div');
-      row.className = 'quick';
-      opts.options.forEach(o => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'quick-btn';
-        b.textContent = o.label;
-        b.addEventListener('click', () => o.onClick(b));
-        row.appendChild(b);
-      });
-      el.appendChild(row);
+  /* ---------- Aid 1: tag card ---------- */
+  function onMarker(d){
+    if (aid !== 1){
+      if (!aid) toast('請先按「修改」，選擇修改的方式');
+      return;
     }
-    log.appendChild(el);
-    requestAnimationFrame(() => { el.scrollIntoView({ block: 'end' }); });
-    return el;
+    stopDwell();
+    meal.lastActionSeq = null;
+    selectedNo = d.no === selectedNo ? null : d.no;
+    tab = null;
+    logEvent('dish_selected', { no: d.no, selected: selectedNo != null });
+    if (selectedNo != null) meal.dwellStart = { no: d.no, at: Date.now() };
+    $('mTagCard').hidden = selectedNo == null;
+    renderDraft();
+    if (selectedNo != null) requestAnimationFrame(() => $('mTagCard').scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
   }
+  function stopDwell(){
+    const s = meal && meal.dwellStart;
+    if (!s) return;
+    meal.dwell[s.no] = Math.round(((meal.dwell[s.no] || 0) + (Date.now() - s.at) / 1000) * 10) / 10;
+    meal.dwellStart = null;
+  }
+  const selected = () => dishes.find(d => d.no === selectedNo) || null;
 
-  /* ---------- amount panel ---------- */
-  let panel = null;
-  function openAmount(d, from, phase){
-    if (busy) return;
-    panel = { d, phase: phase || phaseNow(), from, unit: d.unit, amount: d.unit === '克' ? 1 : d.amount,
-      grams: d.unit === '克' ? Math.round(d.amount) : '' };
-    $('mAmountTitle').textContent = `${circled(d.no)} ${d.name}`;
-    $('mUnits').innerHTML = '';
-    UNITS.forEach(u => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'unit-btn';
-      b.textContent = u;
-      b.dataset.unit = u;
-      b.addEventListener('click', () => { panel.unit = u; logEvent('unit_tapped', { no: d.no, unit: u }); renderPanel(true); });
-      $('mUnits').appendChild(b);
+  function renderTagCard(){
+    const d = selected();
+    const card = $('mTagCard');
+    card.hidden = !d;
+    if (!d) return;
+    const ingTabs = d.ingredients.map((g, i) => `<button type="button" class="tag${tab === 'ing:' + i ? ' is-on' : ''}" data-tab="ing:${i}">${esc(g.name)}</button>`).join('');
+    const isOther = tab === 'other' || (tab || '').startsWith('extra:');
+    card.innerHTML = `
+      <div class="tc-top">
+        <div class="tc-name"><span class="num">${d.no}</span><span class="tc-title">${esc(d.name)}</span>${kcalHtml(d)}</div>
+        <div class="tc-actions">
+          <button type="button" class="tc-btn${tab === 'name' ? ' is-on' : ''}" data-act="name">改菜名</button>
+          <button type="button" class="tc-btn${tab === 'amount' ? ' is-on' : ''}" data-act="amount">改份量 <b>${esc(amountText(d))}</b></button>
+        </div>
+        <div class="tc-left" role="group" aria-label="剩多少">
+          ${LEFTOVER.map(l => `<button type="button" class="left-btn${d.leftover === l.key ? ' is-on' : ''}" data-left="${l.key}">${l.label}</button>`).join('')}
+        </div>
+      </div>
+      <div class="tc-tags">
+        ${ingTabs}
+        ${d.category === 'beverage'
+          ? `<button type="button" class="tag tag-cook${tab === 'sweet' ? ' is-on' : ''}" data-tab="sweet">甜度${d.sweetness ? `：${esc(d.sweetness)}` : ''}</button>`
+          : `<button type="button" class="tag tag-cook${tab === 'cooking' ? ' is-on' : ''}" data-tab="cooking">烹調${d.cooking ? `：${esc(d.cooking)}` : ''}</button>`}
+        <button type="button" class="tag tag-other${isOther ? ' is-on' : ''}" data-tab="other">其他</button>
+      </div>
+      <div class="tc-body${isOther ? ' has-side' : ''}">
+        ${isOther ? `<div class="tc-side">${EXTRAS.map(e => `<button type="button" class="side-tag${tab === 'extra:' + e.key ? ' is-on' : ''}" data-tab="extra:${e.key}">${e.label}${extraText(d.extras[e.key]) ? '<i></i>' : ''}</button>`).join('')}</div>` : ''}
+        <div class="tc-panel">${panelHtml(d)}</div>
+      </div>`;
+    card.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => {
+      tab = b.dataset.tab === tab ? null : b.dataset.tab;
+      meal.lastActionSeq = null;
+      logEvent('tag_opened', { no: d.no, tab });
+      renderTagCard();
+    }));
+    card.querySelector('[data-act="amount"]').addEventListener('click', () => {
+      tab = tab === 'amount' ? null : 'amount';
+      logEvent('tag_opened', { no: d.no, tab });
+      renderTagCard();
     });
-    $('mAmountSheet').hidden = false;
-    logEvent('amount_panel_opened', { no: d.no, from });
-    renderPanel(false);
+    card.querySelector('[data-act="name"]').addEventListener('click', () => openNameSheet(d));
+    card.querySelectorAll('[data-left]').forEach(b => b.addEventListener('click', () => {
+      const before = leftoverLabel(d.leftover);
+      d.leftover = d.leftover === b.dataset.left ? null : b.dataset.left;
+      addCorrection(d, 'leftover', before, leftoverLabel(d.leftover), 'tap');
+      meal.lastActionSeq = null;
+      renderAll();
+    }));
+    card.querySelectorAll('[data-step]').forEach(b => b.addEventListener('click', () => step(d, Number(b.dataset.step))));
+    card.querySelectorAll('[data-unit]').forEach(b => b.addEventListener('click', () => setUnit(d, b.dataset.unit)));
+    card.querySelectorAll('[data-clear]').forEach(b => b.addEventListener('click', () => clearValue(d)));
+    card.querySelectorAll('[data-sweet]').forEach(b => b.addEventListener('click', () => {
+      const before = d.sweetness || '';
+      d.sweetness = b.dataset.sweet;
+      if (addCorrection(d, 'sweetness', before, d.sweetness, 'tap')) updateNutrition(d);
+      meal.lastActionSeq = null;
+      renderAll();
+    }));
+    card.querySelectorAll('[data-cook]').forEach(b => b.addEventListener('click', () => {
+      const before = d.cooking || '';
+      d.cooking = b.dataset.cook;
+      if (addCorrection(d, 'cooking', before, d.cooking, 'tap')) updateNutrition(d);
+      renderAll();
+    }));
   }
-  function renderPanel(focus){
-    const gram = panel.unit === '克';
-    $('mStepper').hidden = gram;
-    $('mGramRow').hidden = !gram;
-    $('mAmountValue').textContent = fmtAmount(panel.amount, panel.unit);
-    $('mMinusBtn').disabled = panel.amount <= MIN_AMOUNT + 1e-6;
-    $('mUnits').querySelectorAll('.unit-btn').forEach(b => b.classList.toggle('is-on', b.dataset.unit === panel.unit));
-    $('mGramInput').value = panel.grams;
-    if (gram && focus) setTimeout(() => $('mGramInput').focus(), 30);
-  }
-  $('mMinusBtn').addEventListener('click', () => {
-    panel.amount = Math.max(MIN_AMOUNT, Math.ceil(panel.amount / STEP - 1e-6) * STEP - STEP);
-    renderPanel(false);
-  });
-  $('mPlusBtn').addEventListener('click', () => {
-    panel.amount = Math.floor(panel.amount / STEP + 1e-6) * STEP + STEP;
-    renderPanel(false);
-  });
-  $('mGramInput').addEventListener('input', e => { panel.grams = e.target.value.replace(/[^0-9]/g, '').slice(0, 4); });
-  $('mAmountCancel').addEventListener('click', () => { logEvent('amount_panel_cancelled', { no: panel.d.no }); closeAmount(); });
-  $('mAmountSheet').addEventListener('click', e => { if (e.target === $('mAmountSheet')) { logEvent('amount_panel_cancelled', { no: panel.d.no }); closeAmount(); } });
-  function closeAmount(){ $('mAmountSheet').hidden = true; panel = null; }
-  $('mAmountOk').addEventListener('click', () => {
-    const { d, phase } = panel;
-    let amount = panel.amount;
-    if (panel.unit === '克'){
-      const g = Number(panel.grams);
-      if (!Number.isInteger(g) || g < GRAMS_MIN || g > GRAMS_MAX){ toast(`請輸入 ${GRAMS_MIN}～${GRAMS_MAX} 克`); return; }
-      amount = g;
+  // what the active tag edits: { get, set, units, label, field }
+  function target(d){
+    if (tab === 'amount' || (tab === 'ing:0' && d.ingredients.length === 1)){
+      return { field: 'amount', label: `${d.name} 的份量`, value: d.amount, unit: d.unit, units: unitsFor(d), min: MIN_AMOUNT,
+        set: (v, u) => { d.amount = v; d.unit = u; } };
     }
-    const before = amountText(d);
-    const unitBefore = d.unit;
-    d.amount = amount;
-    d.unit = panel.unit;
-    if (unitBefore !== d.unit) logCorrection(d, 'unit', unitBefore, d.unit, 'button', phase, 'edit');
-    noteChange(d, 'amount', before, 'button', phase);
-    contextNo = d.no;
-    closeAmount();
-    updateNutrition(d);
-    afterSavedEdit();
-  });
+    if ((tab || '').startsWith('ing:')){
+      const g = d.ingredients[Number(tab.slice(4))];
+      if (!g) return null;
+      return { field: `ingredient:${g.name}`, label: `${g.name} 的份量`, value: g.amount, unit: g.unit, units: INGREDIENT_UNITS, min: MIN_AMOUNT,
+        set: (v, u) => { g.amount = v; g.unit = u; } };
+    }
+    if ((tab || '').startsWith('extra:')){
+      const key = tab.slice(6);
+      const e = d.extras[key];
+      const meta = EXTRAS.find(x => x.key === key);
+      return { field: key, label: `${meta.label}`, value: e.amount, unit: e.unit, units: meta.units, min: MIN_AMOUNT, level: e.level,
+        set: (v, u) => { e.amount = v; e.unit = u; } };
+    }
+    return null;
+  }
+  function panelHtml(d){
+    if (tab === 'sweet'){
+      return `<p class="tc-label">甜度</p><div class="units">${SWEETNESS.map(c => `<button type="button" class="unit-btn${d.sweetness === c ? ' is-on' : ''}" data-sweet="${c}">${c}</button>`).join('')}</div>`;
+    }
+    if (tab === 'cooking'){
+      return `<p class="tc-label">烹調方式</p><div class="units">${COOKING.map(c => `<button type="button" class="unit-btn${d.cooking === c ? ' is-on' : ''}" data-cook="${c}">${c}</button>`).join('')}</div>`;
+    }
+    if (tab === 'other') return '<p class="tc-hint">點左邊的「油、鹽、糖」修改。</p>';
+    const t = target(d);
+    if (!t) return '<p class="tc-hint">點上面的標籤修改：食材、烹調或其他。</p>';
+    const unitFallback = t.unit || null;
+    return `<p class="tc-label">${esc(t.label)}${t.level ? `<span class="level">${esc(t.level)}</span>` : ''}</p>
+      <div class="stepper">
+        <button type="button" class="step-btn" data-step="-1" aria-label="減少"${t.value == null || t.value <= stepOf(t.unit) + 1e-6 ? ' disabled' : ''}>−</button>
+        <span class="amount">${t.value == null ? '未填' : esc(fmtNum(t.value))}</span>
+        <button type="button" class="step-btn" data-step="1" aria-label="增加"${t.value != null && t.value >= maxOf(t.unit) ? ' disabled' : ''}>＋</button>
+      </div>
+      <div class="units">${t.units.map(u => `<button type="button" class="unit-btn${unitFallback === u ? ' is-on' : ''}" data-unit="${u}">${u}</button>`).join('')}</div>
+      ${t.field !== 'amount' && t.value != null ? '<button type="button" class="clear-btn" data-clear="1">清除（改回未填）</button>' : ''}`;
+  }
+  function step(d, dir){
+    const t = target(d);
+    if (!t) return;
+    const before = targetText(d, t);
+    const unit = t.unit || t.units[0];
+    const st = stepOf(unit);
+    let v = t.value == null ? (dir > 0 ? st : null) : Math.round((t.value + dir * st) / st) * st;
+    if (v == null) return;
+    v = Math.min(maxOf(unit), Math.max(st, v));
+    t.set(v, unit);
+    const after = targetText(d, target(d));
+    if (addCorrection(d, t.field, before, after, 'tap', { stepper: true }) && t.field === 'amount') updateNutrition(d);
+    renderAll();
+  }
+  function setUnit(d, u){
+    const t = target(d);
+    if (!t) return;
+    const before = targetText(d, t);
+    // never invent a number: no value → only the unit; to / from 克 the old number means nothing → 未填
+    const keep = t.value != null && (u === '克') === (t.unit === '克');
+    t.set(keep ? t.value : null, u);
+    const after = targetText(d, target(d));
+    if (addCorrection(d, t.field, before, after, 'tap', { unitOnly: keep }) && t.field === 'amount') updateNutrition(d);
+    meal.lastActionSeq = null;
+    renderAll();
+  }
+  function clearValue(d){
+    const t = target(d);
+    if (!t || t.field === 'amount') return;
+    const before = targetText(d, t);
+    t.set(null, t.unit);
+    addCorrection(d, t.field, before, '', 'tap', { cleared: true });
+    meal.lastActionSeq = null;
+    renderAll();
+  }
+  const maxOf = unit => (unit === '克' ? 2000 : MAX_AMOUNT);
+  function targetText(d, t){
+    if (t.field === 'amount') return amountText(d);
+    if (t.field.startsWith('ingredient:')){ const g = d.ingredients.find(x => `ingredient:${x.name}` === t.field); return g && g.amount != null ? fmtAmount(g.amount, g.unit) : ''; }
+    return d.extras[t.field] && d.extras[t.field].amount != null ? fmtAmount(d.extras[t.field].amount, d.extras[t.field].unit) : '';
+  }
 
-  /* ---------- chat (same path for typed and spoken text) ---------- */
+  /* 改菜名：清單選擇 (never free text in Aid 1) */
+  let nameDish = null;
+  function openNameSheet(d){
+    nameDish = d;
+    logEvent('rename_opened', { no: d.no });
+    const nc = config.nameChoices || [];
+    const list = Array.isArray(nc) ? nc : (nc[d.foodType] || nc.other || []);
+    const choices = [...new Set([d.name, ...list])];
+    $('mNameTitle').textContent = `${circled(d.no)} 改菜名`;
+    $('mNameChoices').innerHTML = choices.map(n => `<button type="button" class="unit-btn${n === d.name ? ' is-on' : ''}">${esc(n)}</button>`).join('');
+    $('mNameChoices').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+      const before = d.name;
+      d.name = b.textContent;
+      $('mNameSheet').hidden = true;
+      if (addCorrection(d, 'name', before, d.name, 'tap')) updateNutrition(d);
+      nameDish = null;
+      renderAll();
+    }));
+    $('mNameSheet').hidden = false;
+  }
+  $('mNameCancel').addEventListener('click', () => { $('mNameSheet').hidden = true; logEvent('rename_cancelled', { no: nameDish && nameDish.no }); nameDish = null; });
+
+  /* ---------- Aid 2 / Aid 3: voice + typing + AI option buttons ---------- */
   const input = $('mChatInput');
   input.addEventListener('input', () => {
     input.style.height = 'auto';
@@ -477,195 +625,328 @@
   });
   $('mSendBtn').addEventListener('click', () => send());
 
-  function chatPayloadDish(d){
-    const unconfirmed = d.src.amount === 'ai_inferred';
-    const size = d.unit === '份' || d.unit === '盤'
-      ? (Object.entries(SIZE_TO_AMOUNT).find(([, v]) => Math.abs(v - d.amount) < 0.01) || ['M'])[0] : 'M';
-    const tasteDefault = d.src.taste === 'ai_inferred' ? 'default' : 'user';
-    return {
-      no: d.no, name: d.name, category: d.category, foodType: d.foodType, onPhoto: d.onPhoto,
-      fields: { size, cookingMethod: d.cookingMethod, sugar: d.sugar, salt: d.salt, seasonings: d.seasonings,
-        portionGrams: d.unit === '克' ? Math.round(d.amount) : null },
-      fieldSource: { size: unconfirmed ? 'default' : 'user', cookingMethod: d.src.cooking === 'ai_inferred' ? 'default' : 'user',
-        sugar: tasteDefault, salt: tasteDefault, seasonings: tasteDefault },
-      notes: d.notes,
-      count: d.unit === '個' && !unconfirmed && Number.isInteger(d.amount) ? d.amount : null,
-      aiCount: d.aiCount, countUnit: d.countUnit, countable: !!d.aiCount,
-      countConfirmed: d.unit === '個' && !unconfirmed, countAsked: true
-    };
+  function addMessage(role, text, opts = {}){
+    const el = document.createElement('div');
+    el.className = `msg msg-${role}${opts.waiting ? ' is-waiting' : ''}`;
+    el.innerHTML = opts.waiting ? '<span class="dots"><i></i><i></i><i></i></span> 正在整理' : esc(text);
+    if (opts.tag) el.insertAdjacentHTML('afterbegin', `<span class="msg-tag">${esc(opts.tag)}</span>`);
+    $('mChatLog').appendChild(el);
+    requestAnimationFrame(() => { el.scrollIntoView({ block: 'end' }); });
+    return el;
+  }
+  function renderSuggestions(list){
+    const row = $('mSuggest');
+    row.innerHTML = '';
+    (list || []).slice(0, 3).forEach(s => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'quick-btn'; b.textContent = s;
+      b.addEventListener('click', () => { if (!chatBusy) send(s, 'suggestion'); });
+      row.appendChild(b);
+    });
+    row.hidden = !row.children.length;
+    setBusy();
+  }
+  function setBusy(){
+    ['mSendBtn', 'mMicBtn'].forEach(id => { $(id).disabled = chatBusy; });
+    input.disabled = chatBusy;
+    $('mSuggest').querySelectorAll('button').forEach(b => { b.disabled = chatBusy; });
   }
 
-  async function send(textArg, methodArg){
-    if (busy) return;
+  function chatDish(d){
+    return { no: d.no, name: d.name, category: d.category, foodType: d.foodType, onPhoto: d.onPhoto,
+      amount: d.amount, unit: d.unit, cooking: d.cooking, ingredients: d.ingredients.map(i => ({ name: i.name, amount: i.amount, unit: i.unit })),
+      leftover: d.leftover, oil: extraText(d.extras.oil), salt: extraText(d.extras.salt), sugar: extraText(d.extras.sugar),
+      sweetness: d.sweetness || null, plate: d.plate || '', notes: d.notes };
+  }
+  // the old three-group-compatible request, used only while /api/multi/chat is not deployed yet
+  function legacyDish(d){
+    return {
+      no: d.no, name: d.name, category: d.category, foodType: d.foodType, onPhoto: d.onPhoto,
+      fields: { size: 'M', cookingMethod: d.cooking ? (COOKING_TO_API[d.cooking] || d.cooking) : null, sugar: null, salt: null, seasonings: null,
+        portionGrams: d.unit === '克' ? Math.round(d.amount) : null },
+      fieldSource: { size: 'user', cookingMethod: 'default', sugar: 'default', salt: 'default', seasonings: 'default' },
+      notes: d.notes.concat(d.ingredients.length ? [`食材:${d.ingredients.map(i => i.name).join('、')}`] : []),
+      count: null, aiCount: null, countUnit: null, countable: false, countConfirmed: false, countAsked: true
+    };
+  }
+  async function postJson(url, body){
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), CHAT_TIMEOUT_MS) : null;
+    try {
+      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...(ctrl ? { signal: ctrl.signal } : {}) });
+      let data = null;
+      try { data = await res.json(); } catch (e){ data = null; }
+      return { res, data };
+    } finally { if (timer) clearTimeout(timer); }
+  }
+  async function askAI(sentAid, text){
+    const history = meal.messages.filter(m => m.aid === sentAid && !m.failed).slice(-13, -1).map(m => ({ role: m.role === 'ai' ? 'assistant' : 'user', content: m.text }));
+    let { res, data } = await postJson(`${BACKEND_URL}/api/multi/chat`, {
+      aid: sentAid, dishes: dishes.map(chatDish), history, message: text, askedCount: meal.askedCount || 0 });
+    if (res.status === 404){
+      ({ res, data } = await postJson(`${BACKEND_URL}/api/chat`, { group: 'C', dishes: dishes.map(legacyDish), selected: null, history, message: text }));
+      if (!res.ok || !data || typeof data.reply !== 'string') throw new Error('chat failed');
+      return { ...legacyToOps(data, text), endpoint: 'legacy' };
+    }
+    if (!res.ok || !data || typeof data.reply !== 'string' || !Array.isArray(data.ops)) throw new Error((data && data.error) || 'chat failed');
+    return { ...data, endpoint: 'multi' };
+  }
+
+  async function send(textArg, viaArg){
+    if (chatBusy || finishing || !(aid === 2 || aid === 3)) return;
     const raw = (textArg != null ? textArg : input.value).trim();
     if (!raw) return;
-    const method = methodArg || (voiceRaw != null ? 'voice' : 'typing');
-    const heard = method === 'voice' ? voiceRaw : null;
-    // the same fixes for typed and spoken text
+    const via = viaArg || (voiceRaw != null ? 'voice' : 'typed');
+    const heard = via === 'voice' ? voiceRaw : null;
     let text = raw;
     try { if (VM){ text = VM.fixHomophones(text).text; text = VM.fixFoodWords(text).text; } } catch (e){ /* keep */ }
     if (textArg == null) input.value = '';
     input.style.height = 'auto';
     voiceRaw = null;
-    currentTranscript = heard;
-    const userMsg = { role: 'user', text, textRaw: raw !== text ? raw : undefined, voiceTranscript: heard || undefined, method, at: nowIso(),
-      ...(followActive ? { followupNo: followActive.idx + 1 } : {}) };
+    dropPending('new-message');
+    const sentAid = aid;
+    const userMsg = { role: 'user', aid: sentAid, text, ...(raw !== text ? { textRaw: raw } : {}), ...(heard ? { voiceTranscript: heard } : {}), via, at: nowIso() };
     meal.messages.push(userMsg);
-    addMessage('user', text);
-    logEvent('message_submitted', { method, length: text.length });
+    const bubble = addMessage('user', text, { tag: AIDS[sentAid] });
+    logEvent('message_submitted', { via, length: text.length });
+    renderSuggestions([]);
 
-    // a follow-up question answered in words
-    if (followActive){
-      const opt = matchFollowupWords(text);
-      if (opt){ answerFollowup(opt, method, text); currentTranscript = null; return; }
-    }
-
-    busy = true; setBusy();
+    chatBusy = true; setBusy();
     const wait = addMessage('ai', '', { waiting: true });
     const t0 = performance.now();
+    const mealNow = meal;
     try {
-      const history = meal.messages.slice(-13, -1).map(m => ({ role: m.role === 'ai' ? 'assistant' : 'user', content: m.text }));
-      const res = await fetch(`${BACKEND_URL}/api/chat`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ group: 'B', dishes: dishes.map(chatPayloadDish), selected: null,
-          contextDish: contextNo, history, message: text })
-      });
-      const data = await res.json();
-      if (!res.ok || typeof data.reply !== 'string') throw new Error(data.error || 'chat failed');
+      const data = await askAI(sentAid, text);
+      if (meal !== mealNow) return;     // the meal ended while waiting
       wait.remove();
-      const changed = applyChat(data, text, method);
-      meal.messages.push({ role: 'ai', text: data.reply, at: nowIso(), latencyMs: Math.round(performance.now() - t0),
-        isClarification: !!data.isClarification, offTopic: !!data.offTopic, changes: changed });
-      addMessage('ai', data.reply);
-      logEvent('ai_response', { changes: changed.length });
-      if (followActive) answerFollowup(null, method, text);
+      if (data.model) meal.aiModel = data.model;
+      const ops = data.offTopic ? [] : data.ops;
+      const asked = sentAid === 3 && !!data.question;
+      if (asked) meal.askedCount = (meal.askedCount || 0) + 1;
+      const aiMsg = { role: 'ai', aid: sentAid, text: '', at: nowIso(), latencyMs: Math.round(performance.now() - t0), endpoint: data.endpoint,
+        isClarification: asked, question: asked ? data.question : null, offTopic: !!data.offTopic, proposed: ops, dropped: data.dropped || [] };
+      meal.messages.push(aiMsg);
+      if (sentAid === 2){
+        // Aid 2: fills in at once, never asks back
+        const changes = applyOps(ops, via, { aid: 2, text });
+        aiMsg.text = changes.length ? `已填入：${changes.map(c => c.summary).join('；')}`
+          : data.offTopic ? data.reply
+          : ops.length ? '紀錄裡已經是這樣了，沒有更改。'
+          : '沒有聽懂要改哪裡，請再說一次（例如：白飯只吃半碗）。';
+        aiMsg.applied = changes.map(c => c.seq);
+        addMessage('ai', aiMsg.text);
+      } else {
+        // Aid 3: the participant confirms before the record changes
+        aiMsg.text = data.reply || (ops.length ? '要這樣更新嗎？' : '好的。');
+        const el = addMessage('ai', aiMsg.text);
+        if (ops.length) askConfirm(el, aiMsg, ops, via, text);
+      }
+      meal.suggestions = { ...(meal.suggestions || {}), [sentAid]: Array.isArray(data.suggestions) ? data.suggestions.slice(0, 3) : [] };
+      if (aid === sentAid) renderSuggestions(meal.suggestions[sentAid]);
+      logEvent('ai_response', { ops: ops.length, asked, endpoint: data.endpoint });
     } catch (err){
+      if (meal !== mealNow) return;
       wait.remove();
+      bubble.remove();
+      userMsg.failed = true;
       addMessage('ai', '連線有點慢，請再送一次。');
-      if (textArg == null) input.value = raw;
-      meal.messages.pop();
-      logEvent('chat_failed');
+      if (textArg == null && !input.value) input.value = raw;
+      logEvent('chat_failed', { reason: String(err && err.name === 'AbortError' ? 'timeout' : (err && err.message) || err).slice(0, 60) });
+    } finally {
+      chatBusy = false; setBusy();
     }
-    busy = false; setBusy();
-    currentTranscript = null;
-  }
-  function setBusy(){
-    ['mSendBtn', 'mMicBtn', 'mDoneBtn'].forEach(id => { $(id).disabled = busy || (id === 'mDoneBtn' && (following || !meal.times.draftAt)); });
-    input.disabled = busy;
   }
 
-  // 半 counts only as an amount: before a unit word (半碗) or after 吃/喝/剩 (吃了一半);
-  // never 半糖 / 半熟 / 半筋 … (those are taste / cooking words)
+  /* Aid 3: 「確認更新」 applies the proposal (the correction time = the confirmation) */
+  function opSummary(o){
+    const d = dishes.find(x => x.no === o.no);
+    const n = d ? `${circled(d.no)} ` : '';
+    switch (o.op){
+      case 'rename': return `${n}菜名改成 ${o.name}`;
+      case 'amount': return `${n}份量 ${fmtAmount(o.amount, o.unit)}`;
+      case 'cooking': return `${n}烹調 ${o.cooking}`;
+      case 'leftover': return `${n}${leftoverLabel(o.leftover)}`;
+      case 'level': return `${n}${o.level}`;
+      case 'extra': return `${n}${(EXTRAS.find(e => e.key === o.field) || {}).label || ''} ${fmtAmount(o.amount, o.unit)}`;
+      case 'addIngredient': return `${n}加上食材 ${o.name}${o.amount != null ? ' ' + fmtAmount(o.amount, o.unit) : ''}`;
+      case 'ingredientAmount': return `${n}${o.name} ${fmtAmount(o.amount, o.unit)}`;
+      case 'ratio': return `${n}比例 ${(o.parts || []).join(':')} = ${o.ratio.join(':')}`;
+      case 'addDish': return `新增 ${o.name}${o.amount != null ? ' ' + fmtAmount(o.amount, o.unit) : ''}`;
+      case 'plate': return `${n}盤子${o.plate}`;
+      case 'sweetness': return `${n}甜度 ${o.sweetness}`;
+      case 'note': return `${n}備註：${o.note}`;
+      default: return '';
+    }
+  }
+  function askConfirm(el, aiMsg, ops, via, text){
+    const box = document.createElement('div');
+    box.className = 'confirm-box';
+    box.innerHTML = `<p>${esc(ops.map(opSummary).filter(Boolean).join('；'))}</p>
+      <div class="quick"><button type="button" class="quick-btn is-main" data-ok="1">確認更新</button><button type="button" class="quick-btn" data-ok="0">不用</button></div>`;
+    el.appendChild(box);
+    meal.pendingConfirm = { aiMsg, box };
+    box.querySelectorAll('[data-ok]').forEach(b => b.addEventListener('click', () => {
+      if (!meal || meal.pendingConfirm == null || meal.pendingConfirm.aiMsg !== aiMsg) return;
+      const ok = b.dataset.ok === '1';
+      meal.pendingConfirm = null;
+      box.querySelectorAll('button').forEach(x => { x.disabled = true; x.classList.toggle('is-on', x === b); });
+      aiMsg.decision = ok ? 'confirmed' : 'declined';
+      aiMsg.decidedAt = nowIso();
+      const prev = aid; aid = 3;
+      try { if (ok) aiMsg.applied = applyOps(ops, via, { aid: 3, text, confirmed: true }).map(c => c.seq); } finally { aid = prev; }
+      logEvent('ai_proposal_' + aiMsg.decision, { ops: ops.length });
+    }));
+    requestAnimationFrame(() => box.scrollIntoView({ block: 'end' }));
+  }
+  function dropPending(reason){
+    const p = meal && meal.pendingConfirm;
+    if (!p) return;
+    p.aiMsg.decision = 'skipped'; p.aiMsg.decidedAt = nowIso(); p.aiMsg.skipReason = reason;
+    p.box.querySelectorAll('button').forEach(x => { x.disabled = true; });
+    meal.pendingConfirm = null;
+  }
+
+  /** Applies validated ops; every field change = one correction row. */
+  function applyOps(ops, via, { aid: opAid, text = '', confirmed = false } = {}){
+    const out = [];
+    const prevAid = aid; aid = opAid;
+    const hiddenWords = /裡|包|夾|下面|底下|下方|藏|看不到|沒拍到/.test(text);
+    const extra = { ...(confirmed ? { confirmed: true } : {}) };
+    const note = (c, d, o) => { if (c){ out.push({ seq: c.seq, summary: opSummary(o) }); if (d) touched.add(d); } };
+    const touched = new Set();
+    try {
+      for (const o of ops || []){
+        const d = dishes.find(x => x.no === o.no);
+        switch (o.op){
+          case 'rename': if (d){ const b = d.name; d.name = o.name; note(addCorrection(d, 'name', b, d.name, via, extra), d, o); } break;
+          case 'amount': if (d){ const b = amountText(d); d.amount = o.amount; d.unit = o.unit; note(addCorrection(d, 'amount', b, amountText(d), via, extra), d, o); } break;
+          case 'cooking': if (d && d.category !== 'beverage'){ const b = d.cooking || ''; d.cooking = o.cooking; note(addCorrection(d, 'cooking', b, d.cooking, via, extra), d, o); } break;
+          case 'leftover': if (d){ const b = leftoverLabel(d.leftover); d.leftover = o.leftover; note(addCorrection(d, 'leftover', b, leftoverLabel(d.leftover), via, extra), d, o); } break;
+          case 'level': case 'extra': if (d && d.extras[o.field]){
+            const e = d.extras[o.field]; const b = extraText(e);
+            if (o.op === 'level') e.level = o.level; else { e.amount = o.amount; e.unit = o.unit; }
+            note(addCorrection(d, o.field, b, extraText(e), via, { ...extra, kind: o.op }), d, o);
+          } break;
+          case 'addIngredient': if (d && !d.ingredients.some(i => i.name === o.name) && d.ingredients.length < MAX_INGREDIENTS_AI){
+            const b = d.ingredients.map(i => i.name).join('、');
+            d.ingredients.push({ name: o.name, amount: o.amount, unit: o.unit, origin: 'user' });
+            note(addCorrection(d, 'ingredient-add', b, d.ingredients.map(ingText).join('、'), via, { ...extra, hidden: hiddenWords, ingredient: o.name }), d, o);
+          } break;
+          case 'ingredientAmount': if (d){
+            const g = d.ingredients.find(i => i.name === o.name); if (!g) break;
+            const b = g.amount != null ? fmtAmount(g.amount, g.unit) : '';
+            g.amount = o.amount; g.unit = o.unit;
+            note(addCorrection(d, `ingredient:${g.name}`, b, fmtAmount(g.amount, g.unit), via, extra), d, o);
+          } break;
+          case 'ratio': if (d){
+            const b = d.ratio ? d.ratio.join(':') : '';
+            d.ratio = o.ratio.slice(); d.ratioParts = (o.parts || []).slice();
+            note(addCorrection(d, 'ratio', b, `${d.ratioParts.join(':')} = ${d.ratio.join(':')}`, via, extra), d, o);
+          } break;
+          case 'sweetness': if (d && d.category === 'beverage' && SWEETNESS.includes(o.sweetness)){
+            const b = d.sweetness || ''; d.sweetness = o.sweetness; note(addCorrection(d, 'sweetness', b, d.sweetness, via, extra), d, o);
+          } break;
+          case 'plate': if (d){ const b = d.plate || ''; d.plate = o.plate; note(addCorrection(d, 'plate', b, d.plate, via, extra), d, o); } break;
+          case 'note': if (d){ d.notes.push(o.note); note(addCorrection(d, 'note', '', o.note, via, extra), d, o); } break;
+          case 'addDish': {
+            if (dishes.some(x => x.name === o.name)) break;   // said again: no second copy
+            const no = dishes.reduce((m, x) => Math.max(m, x.no), 0) + 1;
+            const category = o.category === 'beverage' ? 'beverage' : 'food';
+            const foodType = FD.guessFoodType(o.name, category);
+            const nd = { no, name: o.name, category, foodType, onPhoto: false, origin: 'user', x: null, y: null,
+              amount: o.amount != null ? o.amount : null, unit: o.unit || unitsFor({ foodType })[0],
+              cooking: category === 'beverage' ? null : (o.cooking || null),
+              ingredients: [{ name: o.name, amount: null, unit: null, origin: 'user' }], leftover: null, sweetness: null,
+              extras: { oil: blankExtra(), salt: blankExtra(), sugar: blankExtra() }, notes: [], nut: null, draft: null };
+            dishes.push(nd);
+            note(addCorrection(nd, 'dish-add', '', `${nd.name} ${amountText(nd)}`, via, { ...extra, hidden: true }), nd, o);
+            break;
+          }
+          default: break;
+        }
+      }
+    } finally { aid = prevAid; }
+    meal.lastActionSeq = null;
+    touched.forEach(d => updateNutrition(d));
+    renderAll();
+    return out;
+  }
+
+  /* ---------- fallback: the old /api/chat answer → ops (same rules: no number the user didn't say) ---------- */
+  // 半 only as an amount: before a unit word (半碗) or after 吃/喝/剩 (吃了一半)
+  const FRACTION_WORDS = [['三分之一', 1 / 3], ['三分之二', 2 / 3], ['四分之一', 0.25], ['四分之三', 0.75], ['一半', 0.5], ['半', 0.5]];
   function fractionIn(text){
     for (const [word, v] of FRACTION_WORDS){
       let i = text.indexOf(word);
       while (i >= 0){
         const after = text.slice(i + word.length, i + word.length + 1);
         const before = text.slice(Math.max(0, i - 2), i);
-        const unit = UNIT_WORDS[after] || null;
-        if (!/[糖熟筋生甜鹹辣]/.test(after) && (unit || /[吃喝剩了]/.test(before) || word.length > 2)) return { value: v, unit };
+        const unitWord = /[碗盤份個顆片隻條杯]/.test(after) ? after : null;
+        if (!/[糖熟筋生甜鹹辣]/.test(after) && (unitWord || /[吃喝剩了]/.test(before) || word.length > 2)) return { value: v, unit: unitWord, leftover: /剩/.test(before) };
         i = text.indexOf(word, i + 1);
       }
     }
     return null;
   }
-
-  /** Applies only what the AI read from the user's words (chat.js validates it). */
-  function applyChat(data, text, method){
-    const changed = [];
+  // taste words → a level only, never a number (「很鹹」 → 偏鹹, not 「鹽 1 茶匙」)
+  function tasteLevels(text){
+    const out = {};
+    if (/(很|太|好|偏|比較|有點|超)鹹|鹹了/.test(text)) out.salt = '偏鹹';
+    else if (/(很|太|偏|比較)淡|不(太)?鹹/.test(text)) out.salt = '偏淡';
+    if (/(很|太|好|偏|比較|有點|超)甜/.test(text)) out.sugar = '偏甜';
+    if (/(很|太|好|偏|比較|有點|超)油|油膩/.test(text)) out.oil = '偏油';
+    return out;
+  }
+  function leftoverIn(text){
+    if (/全(部)?吃完|吃光|都吃完|全吃了/.test(text)) return 'none';
+    if (/剩(下)?(很多|大部分|一大半)/.test(text)) return 'lots';
+    if (/剩(下)?一半|吃了?一半/.test(text)) return 'half';
+    if (/剩(下)?(一些|一點|一點點|幾口)/.test(text)) return 'some';
+    return null;
+  }
+  const CN_NUM = { 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+  const core = name => String(name).replace(/^(炒|炸|蒸|煮|烤|滷|煎|燙|燉)/, '');
+  function legacyToOps(data, text){
+    const ops = [];
     const byNo = no => dishes.find(d => d.no === no);
-    const touched = new Set();
-    for (const r of data.renameDishes || []){
-      const d = byNo(r.no); if (!d) continue;
-      const before = d.name;
-      d.name = r.name; d.category = r.category || d.category;
-      noteChange(d, 'name', before, method, phaseNow());
-      touched.add(d); changed.push({ no: d.no, field: 'name' });
-    }
-    // a fraction the user said (三分之一碗 / 吃了一半) goes to the one dish this message is about
-    const frac = fractionIn(text);
-    const updatedNos = (data.updates || []).map(u => u.no);
-    const fracNo = frac ? (new Set(updatedNos).size === 1 ? updatedNos[0] : contextNo) : null;
+    const named = dishes.filter(d => text.includes(d.name) || (core(d.name).length >= 2 && text.includes(core(d.name)))
+      || d.ingredients.some(i => i.name.length >= 2 && text.includes(i.name)));
+    for (const r of data.renameDishes || []) if (byNo(r.no) && r.name && text.includes(String(r.name))) ops.push({ op: 'rename', no: r.no, name: String(r.name).slice(0, 40) });
     for (const u of data.updates || []){
-      const d = byNo(u.no); if (!d) continue;
       const f = u.fields || {};
-      const amountBefore = amountText(d), unitBefore = d.unit;
-      let amountSet = false;
-      if (u.count != null){ d.amount = u.count; d.unit = '個'; amountSet = true; }
-      else if (f.portionGrams){ d.amount = f.portionGrams; d.unit = '克'; amountSet = true; }
-      else if (f.size && !u.autoSize && u.no !== fracNo){ d.amount = SIZE_TO_AMOUNT[f.size] || 1; if (d.unit !== '盤') d.unit = '份'; amountSet = true; }
-      if (amountSet){
-        if (unitBefore !== d.unit) logCorrection(d, 'unit', unitBefore, d.unit, method, phaseNow(), 'edit');
-        noteChange(d, 'amount', amountBefore, method, phaseNow());
-        changed.push({ no: d.no, field: 'amount' });
-      }
-      if (f.cookingMethod){
-        const before = fieldValue(d, 'cooking');
-        d.cookingMethod = f.cookingMethod;
-        noteChange(d, 'cooking', before, method, phaseNow());
-        changed.push({ no: d.no, field: 'cooking' });
-      }
-      if (f.salt || f.sugar || f.seasonings){
-        const before = tasteText(d);
-        if (f.salt){ d.salt = f.salt; d.saltSaid = true; }
-        if (f.sugar){ d.sugar = f.sugar; d.sugarSaid = true; }
-        if (f.seasonings) d.seasonings = FD.cleanSeasonings(f.seasonings);
-        d.tasteText = null;
-        noteChange(d, 'taste', before, method, phaseNow());
-        changed.push({ no: d.no, field: 'taste' });
-      }
-      touched.add(d);
+      if (f.cookingMethod && byNo(u.no)){ const c = COOKING_FROM_API[f.cookingMethod] || f.cookingMethod; if (COOKING.includes(c) && (text.includes(c) || text.includes(f.cookingMethod))) ops.push({ op: 'cooking', no: u.no, cooking: c }); }
     }
-    if (frac && byNo(fracNo)){
-      const d = byNo(fracNo);
-      const before = amountText(d), unitBefore = d.unit;
-      if (frac.unit){ d.amount = frac.value; d.unit = frac.unit; }
-      else d.amount = Math.max(0.05, d.amount * frac.value);
-      if (d.unit === '克') d.amount = Math.max(1, Math.round(d.amount));
-      if (unitBefore !== d.unit) logCorrection(d, 'unit', unitBefore, d.unit, method, phaseNow(), 'edit');
-      noteChange(d, 'amount', before, method, phaseNow(), { fromWords: true });
-      touched.add(d); changed.push({ no: d.no, field: 'amount' });
-    }
-    for (const n of data.notes || []){
-      const d = byNo(n.no); if (!d) continue;
-      d.notes.push(n.note);
-      logCorrection(d, 'note', '', n.note, method, phaseNow(), 'edit');
-      touched.add(d); changed.push({ no: d.no, field: 'note' });
+    const focus = named.length === 1 ? named[0] : null;
+    if (focus){
+      const left = leftoverIn(text);
+      const frac = left ? null : fractionIn(text);
+      if (left) ops.push({ op: 'leftover', no: focus.no, leftover: left });
+      else if (frac && frac.unit) ops.push({ op: 'amount', no: focus.no, amount: frac.value, unit: unitsFor(focus).includes(frac.unit) ? frac.unit : focus.unit });
+      Object.entries(tasteLevels(text)).forEach(([field, level]) => ops.push({ op: 'level', no: focus.no, field, level }));
+      const sw = SWEETNESS.find(w => text.includes(w)) || (/不加糖|沒加糖|沒有加糖/.test(text) ? '無糖' : null);
+      if (sw && focus.category === 'beverage') ops.push({ op: 'sweetness', no: focus.no, sweetness: sw });
     }
     for (const nd of data.newDishes || []){
-      const no = dishes.reduce((m, d) => Math.max(m, d.no), 0) + 1;
-      const category = nd.category === 'beverage' ? 'beverage' : 'food';
-      const foodType = FD.guessFoodType(nd.name, category);
-      const f = presetFor(nd.name, foodType, category);
-      const fields = nd.fields || {};
-      const d = {
-        no, name: nd.name, category, foodType, onPhoto: false, origin: 'chat', box: null, aiCount: null, countUnit: null,
-        amount: 1, unit: foodType === 'vegetable' || foodType === 'protein' ? '盤' : '份',
-        cookingMethod: fields.cookingMethod || f.cookingMethod, sugar: fields.sugar || f.sugar, salt: fields.salt || f.salt,
-        seasonings: fields.seasonings ? FD.cleanSeasonings(fields.seasonings) : f.seasonings, tasteText: null,
-        saltSaid: !!fields.salt, sugarSaid: !!fields.sugar,
-        notes: nd.note ? [nd.note] : [],
-        src: { name: 'user_confirmed', amount: 'ai_inferred', cooking: fields.cookingMethod ? 'user_confirmed' : 'ai_inferred',
-          taste: fields.salt || fields.sugar || fields.seasonings ? 'user_confirmed' : 'ai_inferred' },
-        nut: null, ai: null
-      };
-      if (nd.count){ d.amount = nd.count; d.unit = '個'; d.src.amount = 'user_confirmed'; }
-      else if (fields.portionGrams){ d.amount = fields.portionGrams; d.unit = '克'; d.src.amount = 'user_confirmed'; }
-      else if (fields.size && !nd.autoSize){ d.amount = SIZE_TO_AMOUNT[fields.size] || 1; d.src.amount = 'user_confirmed'; }
-      dishes.push(d);
-      logCorrection(d, 'add', '', `${d.name} ${amountText(d)}`, method, phaseNow(), 'add');
-      touched.add(d); changed.push({ no: d.no, field: 'add' });
+      const name = String(nd.name || '').slice(0, 40);
+      if (!name || !text.includes(name)) continue;    // only foods the user said
+      const host = dishes.find(d => new RegExp(`${escRe(core(d.name))}(裡面?|裡頭|內|中間)?(有)?(包|夾)`).test(text));
+      if (host){ ops.push({ op: 'addIngredient', no: host.no, name, amount: null, unit: null }); continue; }
+      const m = text.match(new RegExp(`([一二兩三四五六七八九十\\d]+)\\s*(顆|個|片|隻|條|塊|碗|盤|杯|份)\\s*${escRe(name)}`));
+      const n = m ? (/\d/.test(m[1]) ? Number(m[1]) : CN_NUM[m[1]] || null) : null;
+      ops.push({ op: 'addDish', name, category: nd.category, amount: n, unit: n ? (m[2] === '塊' ? '個' : m[2]) : null, cooking: null });
     }
-    if (touched.size === 1) contextNo = [...touched][0].no;
-    touched.forEach(d => updateNutrition(d));
-    renderAll();
-    afterSavedEdit();
-    return changed;
+    // the old endpoint has none of the multi rules: never show its own words, suggestions or questions
+    return { reply: data.offTopic ? '我只能協助記錄這一餐吃了什麼喔～請告訴我哪裡要修改。' : (ops.length ? '' : '沒有聽懂要改哪裡，請再說一次。'),
+      ops: data.offTopic ? [] : ops, question: null, offTopic: !!data.offTopic, suggestions: [], dropped: [] };
   }
-  const phaseNow = () => (followActive ? 'followup' : savedRecord ? 'saved' : 'draft');
+  const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-  /* ---------- voice: Web Speech → the box (raw transcript kept) ---------- */
+  /* voice: Web Speech → the box (the raw transcript is kept) */
   let rec = null;
+  function stopVoice(){
+    voiceRaw = null;
+    if (rec){ const r = rec; rec = null; r.onresult = null; try { r.abort ? r.abort() : r.stop(); } catch (e){ /* */ } $('mMicBtn').classList.remove('is-on'); }
+  }
   $('mMicBtn').addEventListener('click', () => {
     const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!Ctor){ toast('這個瀏覽器不支援語音，請直接打字'); logEvent('voice_unsupported'); return; }
@@ -685,28 +966,12 @@
       logEvent('voice_result', { length: t.length });
     };
     rec.onerror = e => { logEvent('voice_failed', { reason: e.error }); if (e.error === 'not-allowed') toast('請允許使用麥克風，或直接打字'); };
-    rec.onend = () => { rec = null; $('mMicBtn').classList.remove('is-on'); };
+    const thisRec = rec;
+    rec.onend = () => { if (rec === thisRec){ rec = null; $('mMicBtn').classList.remove('is-on'); } };
     try { rec.start(); } catch (e){ rec = null; $('mMicBtn').classList.remove('is-on'); }
   });
-  // editing the box by hand after speaking: still the spoken message (transcript kept)
 
-  /* ---------- 完成 → fixed-rule follow-ups (≤ 2) → save ---------- */
-  $('mDoneBtn').addEventListener('click', async () => {
-    if (busy || followActive || following) return;
-    following = true;
-    meal.times.finishPressedAt = meal.times.finishPressedAt || nowIso();
-    logEvent('finish_pressed');
-    busy = true; setBusy();
-    await waitNutrition();
-    busy = false; setBusy();
-    // rank by calories (highest first); ask about rank 1 / rank 2 only when
-    // the user has neither changed nor confirmed that dish's amount
-    const ranked = dishes.filter(d => kcalOf(d) != null).sort((a, b) => kcalOf(b) - kcalOf(a) || a.no - b.no);
-    followQueue = ranked.slice(0, MAX_FOLLOWUPS)
-      .map((d, idx) => ({ d, idx }))
-      .filter(q => q.d.src.amount === 'ai_inferred' && !meal.followups.some(f => f.dishNo === q.d.no));
-    nextFollowup();
-  });
+  /* ---------- 完成 → record → next meal ---------- */
   function waitNutrition(){
     return new Promise(resolve => {
       const t0 = Date.now();
@@ -716,269 +981,115 @@
       })();
     });
   }
-  function nextFollowup(){
-    const q = followQueue.shift();
-    if (!q){ followActive = null; saveMeal(); following = false; return; }
-    followActive = { ...q, askedAt: nowIso(), question: FOLLOWUP_TEXT[q.idx](q.d.no, q.d.name) };
-    meal.followups.push({ no: meal.followups.length + 1, rank: q.idx + 1, dishNo: q.d.no, dishName: q.d.name,
-      question: followActive.question, options: FOLLOWUP_OPTIONS.map(o => o.label), askedAt: followActive.askedAt,
-      amountBefore: amountText(q.d), kcalBefore: kcalOf(q.d) });
-    meal.messages.push({ role: 'ai', text: followActive.question, at: nowIso(), followupNo: meal.followups.length });
-    followActive.el = addMessage('ai', followActive.question, {
-      options: FOLLOWUP_OPTIONS.map(o => ({ label: o.label, onClick: () => answerFollowup(o, 'button', o.label) }))
-    });
-    $('mDoneBtn').disabled = true;
-    logEvent('followup_asked', { no: meal.followups.length, dishNo: q.d.no });
-  }
-  function matchFollowupWords(text){
-    if (/少於一半|不到一半|一點點|幾口|三分之一|四分之一/.test(text)) return FOLLOWUP_OPTIONS[2];
-    if (fractionIn(text) && fractionIn(text).value === 0.5) return FOLLOWUP_OPTIONS[1];
-    if (/全部|都吃完|吃完了|吃光|全吃/.test(text)) return FOLLOWUP_OPTIONS[0];
-    return null;
-  }
-  /** opt null = answered in words that went to the AI (whatever it changed is already logged). */
-  function answerFollowup(opt, method, text){
-    const f = followActive;
-    if (!f) return;
-    const rec = meal.followups[meal.followups.length - 1];
-    if (f.el) f.el.querySelectorAll('.quick-btn').forEach(b => { b.disabled = true; b.classList.toggle('is-on', opt && b.textContent === opt.label); });
-    if (opt){
-      if (method === 'button'){
-        meal.messages.push({ role: 'user', text: opt.label, method, at: nowIso(), followupNo: rec.no });
-        addMessage('user', opt.label);
-      }
-      const d = f.d;
-      const before = amountText(d);
-      if (opt.factor !== 1){
-        d.amount = d.unit === '克' ? Math.max(1, Math.round(d.amount * opt.factor)) : d.amount * opt.factor;
-      }
-      noteChange(d, 'amount', before, method, 'followup', { followupNo: rec.no, answer: opt.key });
-      updateNutrition(d);
+  async function finishMeal(){
+    if (finishing) return;
+    if (chatBusy){ toast('AI 還在整理上一句，請稍等一下再按「完成」'); return; }
+    finishing = true;
+    $('mOverviewNextBtn').disabled = true;
+    try {
+      stopVoice();
+      stopDwell();
+      dropPending('meal-done');
+      meal.times.doneAt = nowIso();
+      logEvent('meal_done');
+      await waitNutrition();
+      upload(buildRecord());
+      session.next += 1;
+      saveProgress();
+      if (session.next >= config.meals.length) finishSession();
+      else startMeal();
+    } finally {
+      finishing = false;
+      $('mOverviewNextBtn').disabled = false;
     }
-    Object.assign(rec, { answer: opt ? opt.key : 'text', answerText: text, method, answeredAt: nowIso(),
-      answerSec: sec(rec.askedAt, nowIso()), amountAfter: amountText(f.d) });
-    logEvent('followup_answered', { no: rec.no, answer: rec.answer, method });
-    followActive = null;
-    renderAll();
-    setTimeout(nextFollowup, 350);
+  }
+  function finishSession(){
+    meal = null;
+    show('end');
   }
 
-  /* ---------- the record ---------- */
   function dishRecord(d){
     return {
-      no: d.no, name: d.name, aiName: d.ai ? d.ai.name : null, confidence: d.confidence == null ? null : d.confidence,
-      category: d.category, foodType: d.foodType, onPhoto: d.onPhoto, origin: d.origin, box: d.box,
-      amount: Math.round(d.amount * 1000) / 1000, unit: d.unit, amountText: amountText(d),
-      aiAmount: d.ai ? d.ai.amount : null, aiUnit: d.ai ? d.ai.unit : null, aiCount: d.aiCount,
-      cooking: hasCooking(d) ? d.cookingMethod : null, taste: hasTaste(d) ? tasteText(d) : null,
-      salt: d.salt, sugar: d.sugar, seasonings: d.seasonings, notes: d.notes,
-      fieldSource: { name: d.src.name, amount: d.src.amount, cooking: hasCooking(d) ? d.src.cooking : 'na', taste: hasTaste(d) ? d.src.taste : 'na' },
-      nutrition: d.nut && d.nut.status !== 'loading' ? d.nut : { status: 'failed' }
+      no: d.no, name: d.name, category: d.category, foodType: d.foodType, onPhoto: d.onPhoto, origin: d.origin,
+      plate: d.plate || null, ratio: d.ratio || null, ratioParts: d.ratioParts || null,
+      amount: d.amount, unit: d.unit, amountText: amountText(d), cooking: d.cooking,
+      ingredients: d.ingredients.map(i => ({ name: i.name, amount: i.amount, unit: i.unit, origin: i.origin })),
+      sweetness: d.category === 'beverage' ? (d.sweetness || null) : null,
+      leftover: d.leftover, leftoverText: leftoverLabel(d.leftover) || null,
+      oil: { ...d.extras.oil, text: extraText(d.extras.oil) }, salt: { ...d.extras.salt, text: extraText(d.extras.salt) },
+      sugar: { ...d.extras.sugar, text: extraText(d.extras.sugar) },
+      notes: d.notes, draft: d.draft,
+      aidsUsed: (d.aidsUsed || []).slice().sort(), firstEditAt: d.firstEditAt || null, lastEditAt: d.lastEditAt || null,
+      dwellSec: meal.dwell[d.no] || 0,
+      kcal: kcalOf(d), nutrition: d.nut && d.nut.status !== 'loading' ? d.nut : { status: 'failed' }
     };
-  }
-  function nutritionSummary(list){
-    const sum = key => {
-      const vals = list.map(d => d.nut && d.nut.status === 'ok' ? d.nut[key] : null);
-      const have = vals.filter(v => typeof v === 'number');
-      return { value: have.length ? Math.round(have.reduce((a, b) => a + b, 0) * 10) / 10 : null, missing: vals.length - have.length };
-    };
-    return { kcal: sum('kcal'), proteinG: sum('proteinG'), fatG: sum('fatG'), carbohydrateG: sum('carbohydrateG') };
-  }
-  function inferredCount(list){
-    let n = 0;
-    list.forEach(d => ['name', 'amount', 'cooking', 'taste'].forEach(k => {
-      if ((k !== 'cooking' || hasCooking(d)) && (k !== 'taste' || hasTaste(d)) && d.src[k] === 'ai_inferred') n++;
-    }));
-    return n;
   }
   function buildRecord(){
     const t = meal.times;
+    meal.times.savedAt = nowIso();
+    const known = dishes.map(kcalOf).filter(v => v != null);
     return {
       id: meal.id, study: 'multi', appVersion: APP_VERSION, pid: PID, mealId: MEAL_ID,
-      userAgent: navigator.userAgent.slice(0, 300), demo: !!(meal.photo && meal.photo.demo),
-      photo: meal.photo ? { id: meal.photo.id, title: meal.photo.title, demo: meal.photo.demo } : null,
-      times: { ...t, totalSec: sec(t.startedAt, t.savedAt), correctionSec: sec(t.draftAt, t.savedAt),
-        cardReopenCount: t.cardReopens.length, cardReopenSec: Math.round(t.cardReopens.reduce((a, r) => a + (r.sec || 0), 0) * 10) / 10 },
-      aiDraft: meal.aiDraft || [], aiDraftFailed: !!meal.aiDraftFailed,
+      sessionId: session.id, mealIndex: session.next, mealKind: mealCfg.kind, mealLabel: mealCfg.label, practice: mealCfg.kind === 'practice',
+      draftVersion: config.draftVersion || null,
+      userAgent: navigator.userAgent.slice(0, 300),
+      photo: { id: mealCfg.id, image: mealCfg.image },
+      times: { ...t, totalSec: sec(t.startedAt, t.doneAt), editSec: sec(t.draftEnteredAt, t.doneAt) },
+      draft: meal.draft,
       dishes: dishes.map(dishRecord),
       corrections: meal.corrections,
-      correctionCount: meal.corrections.filter(c => c.kind !== 'confirm').length,
-      followups: meal.followups, followupCount: meal.followups.length,
-      chat: { messages: meal.messages.map(m => Object.fromEntries(Object.entries(m).filter(([, v]) => v !== undefined))),
+      correctionCount: meal.corrections.filter(c => !c.netZero).length,
+      aidSwitches: meal.aidSwitches,
+      aidSwitchCount: meal.aidSwitches.filter(s => s.from != null).length,
+      aidsUsed: [...new Set(meal.corrections.map(c => c.aid).filter(Boolean))].sort(),
+      aiModelSeen: meal.aiModel || null,
+      aidPicked: (meal.aidSwitches[0] || {}).to || null,
+      chat: { messages: meal.messages.map(({ ...m }) => m),
+        aid3QuestionCount: meal.askedCount || 0,
         userMessageCount: meal.messages.filter(m => m.role === 'user').length,
-        voiceMessageCount: meal.messages.filter(m => m.role === 'user' && m.method === 'voice').length },
-      inferredFieldCount: inferredCount(dishes),
-      nutrition: nutritionSummary(dishes),
+        voiceMessageCount: meal.messages.filter(m => m.role === 'user' && m.via === 'voice').length },
+      nutrition: { totalKcal: known.length ? known.reduce((a, b) => a + b, 0) : null, missing: dishes.length - known.length },
       events: meal.events.slice(-2000)
     };
-  }
-  function saveMeal(){
-    meal.times.savedAt = nowIso();
-    logEvent('saved');
-    savedRecord = buildRecord();
-    upload(savedRecord);
-    renderSaved();
-    show('saved');
-  }
-  function afterSavedEdit(){
-    if (!savedRecord) return;
-    clearTimeout(afterSavedEdit.timer);
-    afterSavedEdit.timer = setTimeout(uploadEdited, 600);
-  }
-  function uploadEdited(){
-    afterSavedEdit.timer = null;
-    if (!savedRecord || !meal) return;
-    const times = savedRecord.times;
-    savedRecord = { ...buildRecord(), times: { ...times, lastEditedAt: nowIso() } };
-    upload(savedRecord);
   }
 
   /* ---------- upload (own queue) ---------- */
   const QUEUE_KEY = 'pictameal:multi:queue';
   function readQueue(){ try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); } catch (e){ return []; } }
   function writeQueue(q){ try { localStorage.setItem(QUEUE_KEY, JSON.stringify(q.slice(-20))); } catch (e){ /* full */ } }
+  let flushing = false;
   async function upload(record){
     const q = readQueue().filter(r => r.id !== record.id);
     q.push(record);
     writeQueue(q);
-    setSync('等待上傳');
+    setSync('資料上傳中…');
     await flush();
   }
   async function flush(){
+    if (flushing) return;
+    flushing = true;
+    try {
+      for (const r of readQueue()){
+        try {
+          const res = await fetch(`${BACKEND_URL}/api/multi/records`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ record: r })
+          });
+          if (res.ok) writeQueue(readQueue().filter(x => x.id !== r.id));
+          else if (res.status === 400){
+            // rejected (too big …): keep it, retry once trimmed; never silently drop a meal
+            const q = readQueue(); const it = q.find(x => x.id === r.id);
+            if (it && !it.trimmed){ it.events = (it.events || []).slice(-300); (it.chat && it.chat.messages || []).forEach(m => { if (m.text) m.text = String(m.text).slice(0, 500); }); it.trimmed = true; writeQueue(q); }
+            else if (it){ it.uploadRejected = true; writeQueue(q); }
+          }
+        } catch (e){ /* retry later */ }
+      }
+    } finally { flushing = false; }
     const q = readQueue();
-    for (const r of q){
-      try {
-        const res = await fetch(`${BACKEND_URL}/api/multi/records`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ record: r })
-        });
-        if (res.ok || res.status === 400){
-          writeQueue(readQueue().filter(x => !(x.id === r.id && x.times && r.times && x.times.lastEditedAt === r.times.lastEditedAt)));
-          if (savedRecord && r.id === savedRecord.id) setSync(res.ok ? '已同步雲端' : '上傳失敗');
-        }
-      } catch (e){ /* retry later */ }
-    }
+    setSync(q.some(x => x.uploadRejected) ? '有資料無法上傳，請通知研究人員' : q.length ? '有資料等待上傳，請保持網路連線' : '資料已上傳');
   }
   function setSync(t){ $('mSync').textContent = t; }
   window.addEventListener('online', flush);
   setInterval(flush, 60000);
-
-  /* ---------- H: saved record ---------- */
-  function srcBadge(src){
-    if (src === 'user_edited') return '<span class="src src-edit">已修改</span>';
-    if (src === 'user_confirmed') return '<span class="src src-ok">✓ 確認</span>';
-    return '<span class="src src-ai">推測</span>';
-  }
-  function fieldRow(d, field, label, value){
-    const ai = d.src[field] === 'ai_inferred';
-    return `<button type="button" class="field-row${ai ? ' is-ai' : ''}" data-no="${d.no}" data-field="${field}">
-      <span class="f-label">${label}</span><span class="f-value">${esc(value)}</span>${srcBadge(d.src[field])}</button>`;
-  }
-  function renderSaved(){
-    const s = nutritionSummary(dishes);
-    $('mSavedTotal').innerHTML = `<span>總熱量</span><b>${s.kcal.value == null ? '—' : Math.round(s.kcal.value)}</b><span>kcal</span>
-      <span class="infer-count">推測 ${inferredCount(dishes)} 項</span>`;
-    $('mSavedList').innerHTML = dishes.map(d => `
-      <article class="saved-dish">
-        <div class="saved-head">${fieldRow(d, 'name', `<span class="num">${d.no}</span>`, d.name)}${kcalHtml(d)}</div>
-        ${fieldRow(d, 'amount', '份量', amountText(d))}
-        ${hasCooking(d) ? fieldRow(d, 'cooking', '做法', d.cookingMethod || '—') : ''}
-        ${hasTaste(d) ? fieldRow(d, 'taste', '口味', tasteText(d) || '—') : ''}
-        ${d.notes.length ? `<p class="notes">備註：${esc(d.notes.join('；'))}</p>` : ''}
-      </article>`).join('');
-    $('mSavedList').querySelectorAll('.field-row').forEach(b => b.addEventListener('click', () => {
-      const d = dishes.find(x => x.no === Number(b.dataset.no));
-      if (d) openEdit(d, b.dataset.field);
-    }));
-  }
-
-  let edit = null;
-  function openEdit(d, field){
-    logEvent('saved_field_tapped', { no: d.no, field });
-    if (field === 'amount'){ openAmount(d, 'saved', 'saved'); return; }
-    edit = { d, field, value: fieldValue(d, field) };
-    $('mEditTitle').textContent = `${circled(d.no)} ${d.name}・${{ name: '名稱', cooking: '做法', taste: '口味' }[field]}`;
-    const choices = field === 'cooking' ? (d.category === 'beverage' ? FD.OPTIONS.cookingMethodBeverage : FD.OPTIONS.cookingMethodFood)
-      : field === 'taste' ? [FD.SEASONING_NONE, ...FD.SEASONING_OPTIONS, '偏鹹', '偏甜', '偏辣'] : [];
-    $('mEditChoices').innerHTML = '';
-    choices.forEach(c => {
-      const b = document.createElement('button');
-      b.type = 'button'; b.className = 'unit-btn'; b.textContent = c;
-      b.addEventListener('click', () => {
-        if (field === 'cooking'){ edit.value = c; $('mEditInput').value = c; }
-        else {
-          let list = $('mEditInput').value.split(/[、,，]/).map(s => s.trim()).filter(Boolean).filter(s => s !== FD.SEASONING_NONE);
-          list = c === FD.SEASONING_NONE ? [c] : list.includes(c) ? list.filter(s => s !== c) : list.concat(c);
-          $('mEditInput').value = list.join('、');
-        }
-        syncChoices();
-      });
-      $('mEditChoices').appendChild(b);
-    });
-    $('mEditInput').hidden = field === 'cooking';
-    $('mEditInput').value = edit.value;
-    syncChoices();
-    $('mEditSheet').hidden = false;
-  }
-  function syncChoices(){
-    const cur = $('mEditInput').value.split(/[、,，]/).map(s => s.trim());
-    $('mEditChoices').querySelectorAll('.unit-btn').forEach(b => b.classList.toggle('is-on', cur.includes(b.textContent)));
-  }
-  $('mEditCancel').addEventListener('click', () => { $('mEditSheet').hidden = true; edit = null; });
-  $('mEditOk').addEventListener('click', () => {
-    const { d, field } = edit;
-    const v = $('mEditInput').value.trim().slice(0, 40);
-    if (!v){ toast('請輸入內容'); return; }
-    const before = fieldValue(d, field);
-    if (field === 'name') d.name = v;
-    if (field === 'cooking') d.cookingMethod = v;
-    if (field === 'taste') d.tasteText = v;
-    noteChange(d, field, before, field === 'cooking' ? 'button' : 'typing', 'saved');
-    $('mEditSheet').hidden = true; edit = null;
-    if (field !== 'taste') updateNutrition(d);
-    renderSaved();
-    afterSavedEdit();
-  });
-
-  /* ---------- summary ---------- */
-  $('mSummaryBtn').addEventListener('click', () => { logEvent('summary_opened'); renderSummary(); show('summary'); });
-  $('mSummaryBackBtn').addEventListener('click', () => { renderSaved(); show('saved'); });
-  function renderSummary(){
-    const s = nutritionSummary(dishes);
-    const cell = (x, unit, digits) => x.value == null ? '—' : `${digits ? x.value.toFixed(1) : Math.round(x.value)} ${unit}`
-      + (x.missing ? `<small>（${x.missing} 樣沒有資料）</small>` : '');
-    const v = (d, k) => d.nut && d.nut.status === 'ok' && typeof d.nut[k] === 'number' ? (k === 'kcal' ? Math.round(d.nut[k]) : d.nut[k].toFixed(1)) : '—';
-    $('mSummary').innerHTML = `
-      <div class="sum-kcal"><span>總熱量</span><b>${s.kcal.value == null ? '—' : Math.round(s.kcal.value)}</b><span>kcal</span></div>
-      <div class="sum-grid">
-        <div><span>蛋白質</span><b>${cell(s.proteinG, 'g', true)}</b></div>
-        <div><span>脂肪</span><b>${cell(s.fatG, 'g', true)}</b></div>
-        <div><span>碳水化合物</span><b>${cell(s.carbohydrateG, 'g', true)}</b></div>
-      </div>
-      <table class="sum-table"><thead><tr><th>食物</th><th>熱量</th><th>蛋白質</th><th>脂肪</th><th>碳水</th></tr></thead><tbody>
-      ${dishes.map(d => `<tr><td>${d.no}. ${esc(d.name)}</td><td>${v(d, 'kcal')}</td><td>${v(d, 'proteinG')}</td><td>${v(d, 'fatG')}</td><td>${v(d, 'carbohydrateG')}</td></tr>`).join('')}
-      </tbody></table>
-      <p class="sum-note">數值是依食物資料庫估算的參考值；「—」表示資料庫沒有這項資料。</p>`;
-  }
-  $('mNewMealBtn').addEventListener('click', () => {
-    if (afterSavedEdit.timer){ clearTimeout(afterSavedEdit.timer); afterSavedEdit.timer = null; uploadEdited(); }
-    following = false; followActive = null;
-    savedRecord = null; meal = null; dishes = [];
-    show('start');
-  });
-
-  /* ---------- scenario card again (D, top right) ---------- */
-  let cardOpenedAt = null;
-  $('mCardOpenBtn').addEventListener('click', () => {
-    $('mCardSheetBody').innerHTML = cardHtml(picked);
-    $('mCardSheet').hidden = false;
-    cardOpenedAt = nowIso();
-    logEvent('card_reopened');
-  });
-  $('mCardClose').addEventListener('click', () => {
-    $('mCardSheet').hidden = true;
-    meal.times.cardReopens.push({ openedAt: cardOpenedAt, closedAt: nowIso(), sec: sec(cardOpenedAt, nowIso()) });
-    logEvent('card_closed');
-  });
 
   /* ---------- start ---------- */
   (async () => {
@@ -989,5 +1100,5 @@
   })();
 
   // for tests only (no effect on the page)
-  window.__multi = { fmtAmount, matchFollowupWords, fractionIn, get dishes(){ return dishes; }, get record(){ return savedRecord; } };
+  window.__multi = { fmtAmount, fractionIn, tasteLevels, leftoverIn, get dishes(){ return dishes; }, get meal(){ return meal; }, buildRecord };
 })();

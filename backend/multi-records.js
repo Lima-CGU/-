@@ -52,26 +52,35 @@ function validateRecord(r){
   if (Buffer.byteLength(JSON.stringify(r)) > MAX_BYTES) throw new BadRequest('紀錄太大。');
 }
 
-async function saveRecord(db, body){
+async function saveRecord(db, body, { aiModel = null } = {}){
   const record = body && body.record;
   validateRecord(record);
+  // the model the backend runs (OPENAI_MODEL) is stamped here, never trusted from the page
+  record.aiModel = aiModel;
   const ref = db.collection(MULTI_MEALS).doc(record.id);
   const now = new Date().toISOString();
   return db.runTransaction(async tx => {
     const old = await tx.get(ref);
     const prev = old.exists ? old.data() : null;
-    tx.set(ref, { ...record, receivedAt: now, firstReceivedAt: (prev && prev.firstReceivedAt) || now,
+    // a re-upload keeps the model stamped at the first upload
+    const model = (prev && prev.aiModel) || record.aiModel || null;
+    tx.set(ref, { ...record, aiModel: model, receivedAt: now, firstReceivedAt: (prev && prev.firstReceivedAt) || now,
       uploadCount: ((prev && prev.uploadCount) || 0) + 1 });
     return { id: record.id, uploadCount: ((prev && prev.uploadCount) || 0) + 1 };
   });
 }
 
-async function loadRecords(db, { pid, mealId } = {}){
+const TEST_PIDS = ['TEST', 'DEVTEST'];
+const isPractice = r => r.practice === true || r.mealKind === 'practice';
+/* filters: pid, mealId, hideTest (TEST / DEVTEST / no pid), hidePractice (練習餐) */
+async function loadRecords(db, { pid, mealId, hideTest = false, hidePractice = false } = {}){
   let q = db.collection(MULTI_MEALS);
   if (pid) q = q.where('pid', '==', pid);
   if (mealId) q = q.where('mealId', '==', mealId);
   const snap = await q.get();
   return snap.docs.map(d => d.data())
+    .filter(r => !(hideTest && (!r.pid || TEST_PIDS.includes(r.pid))))
+    .filter(r => !(hidePractice && isPractice(r)))
     .sort((a, b) => String(a.times && a.times.savedAt).localeCompare(String(b.times && b.times.savedAt)));
 }
 async function getRecord(db, id){
@@ -81,16 +90,35 @@ async function getRecord(db, id){
 }
 
 const numOr = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const CAT = require('./multi-categories');
+const OVERTIME_SEC = 300;                 // #9 逾時: a dish over 5 minutes 【待研究助理確認】
+const AID_LABEL = { 1: '點選', 2: '語音打字輸入', 3: '對話' };
+const MEAL_LABEL = { practice: '練習', A: 'A', B: 'B' };
+const secBetween = (a, b) => (a && b ? Math.round((Date.parse(b) - Date.parse(a)) / 100) / 10 : null);
+const pidLabel = r => r.pid || 'TEST';
+const isV2 = r => Array.isArray(r.draft) || !!r.mealKind;   // 12/17 records (older ones are the earlier design)
+/** per-dish timing + #9 逾時: dwell (Aid 1 time on the dish) or first → last correction over OVERTIME_SEC */
+function dishTiming(d){
+  const editSpanSec = secBetween(d.firstEditAt, d.lastEditAt);
+  const dwellSec = numOr(d.dwellSec);
+  const overtime = (dwellSec != null && dwellSec > OVERTIME_SEC) || (editSpanSec != null && editSpanSec > OVERTIME_SEC);
+  return { editSpanSec, dwellSec, overtime };
+}
 function summarize(r){
   const t = r.times || {};
+  const dishes = r.dishes || [];
   return {
-    id: r.id, pid: r.pid, mealId: r.mealId || '', demo: !!r.demo,
-    photoId: r.photo && typeof r.photo.id === 'string' ? r.photo.id : null, savedAt: t.savedAt || null, lastEditedAt: t.lastEditedAt || null,
-    totalSec: numOr(t.totalSec), correctionSec: numOr(t.correctionSec), cardViewSec: numOr(t.cardViewSec), cardReopenCount: numOr(t.cardReopenCount) || 0,
-    dishCount: (r.dishes || []).length, correctionCount: numOr(r.correctionCount) || 0, followupCount: numOr(r.followupCount) || 0,
-    userMessageCount: numOr(r.chat && r.chat.userMessageCount) || 0, voiceMessageCount: numOr(r.chat && r.chat.voiceMessageCount) || 0,
-    inferredFieldCount: numOr(r.inferredFieldCount), totalKcal: numOr(r.nutrition && r.nutrition.kcal && r.nutrition.kcal.value),
-    aiDraftFailed: !!r.aiDraftFailed
+    id: r.id, pid: pidLabel(r), mealId: r.mealId || '', version: isV2(r) ? 'v2' : 'old',
+    sessionId: r.sessionId || null, mealKind: r.mealKind || null, mealLabel: r.mealKind ? MEAL_LABEL[r.mealKind] || r.mealKind : '舊版',
+    practice: r.practice === true || r.mealKind === 'practice',
+    photoId: r.photo && typeof r.photo.id === 'string' ? r.photo.id : null, savedAt: t.savedAt || null,
+    totalSec: numOr(t.totalSec), editSec: numOr(t.editSec),
+    dishCount: dishes.length, correctionCount: numOr(r.correctionCount) || 0,
+    aidSwitchCount: numOr(r.aidSwitchCount) || 0, aidsUsed: Array.isArray(r.aidsUsed) ? r.aidsUsed : [],
+    overtimeDishes: dishes.filter(d => dishTiming(d).overtime).length,
+    userMessageCount: numOr(r.chat && r.chat.userMessageCount) || 0,
+    totalKcal: numOr(r.nutrition && (r.nutrition.totalKcal != null ? r.nutrition.totalKcal : r.nutrition.kcal && r.nutrition.kcal.value)),
+    aiModel: r.aiModel || null, appVersion: r.appVersion || null, draftVersion: r.draftVersion || null
   };
 }
 
@@ -102,50 +130,69 @@ function csvCell(v){
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 function toCsv(head, rows){
-  return '﻿' + [head.join(','), ...rows.map(r => head.map(h => csvCell(r[h])).join(','))].join('\r\n') + '\r\n';
+  return '\ufeff' + [head.join(','), ...rows.map(r => head.map(h => csvCell(r[h])).join(','))].join('\r\n') + '\r\n';
 }
+// every row: who, which meal, which draft, which AI model and app version
 const base = r => ({
-  recordId: r.id, pid: r.pid, mealId: r.mealId || '', demo: r.demo ? 1 : 0, photoId: r.photo && r.photo.id,
-  savedAt: r.times && r.times.savedAt, totalSec: r.times && r.times.totalSec, correctionSec: r.times && r.times.correctionSec,
-  cardViewSec: r.times && r.times.cardViewSec, cardReopenCount: r.times && r.times.cardReopenCount,
-  correctionCount: r.correctionCount, followupCount: r.followupCount, inferredFieldCount: r.inferredFieldCount
+  recordId: r.id, pid: pidLabel(r), sessionId: r.sessionId || '', mealKind: r.mealKind ? MEAL_LABEL[r.mealKind] || r.mealKind : '舊版',
+  practice: r.practice === true || r.mealKind === 'practice' ? 1 : 0, photoId: r.photo && r.photo.id, draftVersion: r.draftVersion || '',
+  aiModel: r.aiModel || '', appVersion: r.appVersion || ''
 });
+const BASE_HEAD = ['recordId', 'pid', 'sessionId', 'mealKind', 'practice', 'photoId', 'draftVersion', 'aiModel', 'appVersion'];
+const ingNames = list => (list || []).map(i => (typeof i === 'string' ? i : i && i.name)).filter(Boolean).join('、');
+const ingFull = list => (list || []).map(i => (typeof i === 'string' ? i : i && (i.amount != null ? `${i.name} ${i.amount}${i.unit || ''}` : i.name))).filter(Boolean).join('、');
+const extraOut = e => (e && typeof e === 'object' ? e.text || '' : e || '');
 
-const DISH_HEAD = ['recordId', 'pid', 'mealId', 'demo', 'photoId', 'savedAt', 'totalSec', 'correctionSec', 'cardViewSec', 'cardReopenCount',
-  'correctionCount', 'followupCount', 'inferredFieldCount',
-  'dishNo', 'aiName', 'finalName', 'nameSource', 'onPhoto', 'origin', 'aiAmount', 'aiUnit', 'finalAmount', 'finalUnit', 'amountSource',
-  'cooking', 'cookingSource', 'taste', 'tasteSource', 'notes', 'kcal', 'proteinG', 'fatG', 'carbohydrateG', 'nutritionStatus', 'matchedName',
-  'followupAsked', 'followupAnswer'];
+// (a) one row per dish
+const DISH_HEAD = [...BASE_HEAD, 'savedAt', 'mealEditSec', 'mealTotalSec', 'aidSwitchCount',
+  'dishNo', 'origin', 'onPhoto', 'draftName', 'finalName', 'draftIngredients', 'finalIngredients',
+  'draftAmount', 'finalAmount', 'finalAmountNumber', 'finalUnit', 'draftCooking', 'finalCooking',
+  'draftSweetness', 'finalSweetness', 'leftover', 'oil', 'salt', 'sugar', 'plate', 'ratio', 'notes', 'kcal',
+  'aidsUsed', 'correctionCount', 'firstEditAt', 'lastEditAt', 'editSpanSec', 'dwellSec', 'overtime9'];
 function toDishCsv(list){
   const rows = [];
   for (const r of list){
+    const t = r.times || {};
     for (const d of r.dishes || []){
-      const fs = d.fieldSource || {};
-      const n = d.nutrition || {};
-      const f = (r.followups || []).find(x => x.dishNo === d.no);
-      rows.push({ ...base(r), dishNo: d.no, aiName: d.aiName, finalName: d.name, nameSource: fs.name, onPhoto: d.onPhoto ? 1 : 0, origin: d.origin,
-        aiAmount: d.aiAmount, aiUnit: d.aiUnit, finalAmount: d.amount, finalUnit: d.unit, amountSource: fs.amount,
-        cooking: d.cooking, cookingSource: fs.cooking, taste: d.taste, tasteSource: fs.taste, notes: (d.notes || []).join('；'),
-        kcal: n.kcal, proteinG: n.proteinG, fatG: n.fatG, carbohydrateG: n.carbohydrateG, nutritionStatus: n.status, matchedName: n.matchedName,
-        followupAsked: f ? 1 : 0, followupAnswer: f ? f.answer : '' });
+      const dr = d.draft || {};
+      const tm = dishTiming(d);
+      rows.push({ ...base(r), savedAt: t.savedAt, mealEditSec: t.editSec != null ? t.editSec : t.correctionSec, mealTotalSec: t.totalSec,
+        aidSwitchCount: r.aidSwitchCount,
+        dishNo: d.no, origin: d.origin, onPhoto: d.onPhoto ? 1 : 0,
+        draftName: d.draft ? dr.name : (d.aiName || ''), finalName: d.name,
+        draftIngredients: ingNames(dr.ingredients), finalIngredients: ingFull(d.ingredients),
+        draftAmount: d.draft ? dr.amountText : (d.aiAmount != null ? `${d.aiAmount} ${d.aiUnit || ''}` : ''),
+        finalAmount: d.amountText, finalAmountNumber: d.amount, finalUnit: d.unit,
+        draftCooking: dr.cooking || '', finalCooking: d.cooking,
+        draftSweetness: dr.sweetness || '', finalSweetness: d.sweetness || '',
+        leftover: d.leftoverText || '', oil: extraOut(d.oil), salt: extraOut(d.salt), sugar: extraOut(d.sugar),
+        plate: d.plate || '', ratio: Array.isArray(d.ratio) ? `${(d.ratioParts || []).join(':')} = ${d.ratio.join(':')}` : '',
+        notes: (d.notes || []).join('；'), kcal: numOr(d.kcal) != null ? d.kcal : d.nutrition && d.nutrition.kcal,
+        aidsUsed: (d.aidsUsed || []).join('+'),
+        correctionCount: (r.corrections || []).filter(c => c.dishNo === d.no && !c.netZero).length,
+        firstEditAt: d.firstEditAt || '', lastEditAt: d.lastEditAt || '', editSpanSec: tm.editSpanSec, dwellSec: tm.dwellSec,
+        overtime9: tm.overtime ? '#9 逾時' : '' });
     }
   }
   return toCsv(DISH_HEAD, rows);
 }
 
-// one row per change — the teacher's 修正紀錄表 (時間, 食物, 欄位, 原值 → 新值, 方式)
-const CORR_HEAD = ['recordId', 'pid', 'mealId', 'photoId', 'at', 'secFromStart', 'phase', 'dishNo', 'dishName', 'field', 'from', 'to', 'method', 'kind',
-  'fieldSource', 'followupNo', 'followupAnswer', 'voiceTranscript'];
+// (b) one row per correction — the 修正紀錄表
+const CORR_HEAD = [...BASE_HEAD, 'seq', 'startAt', 'at', 'secFromStart', 'aid', 'aidName', 'via', 'dishNo', 'dishDraftName', 'dishName',
+  'field', 'from', 'to', 'infoType', 'biasType', 'hidden', 'confirmed', 'taps', 'netZero'];
 function toCorrectionsCsv(list){
   const rows = [];
   for (const r of list){
     for (const c of r.corrections || []){
-      rows.push({ recordId: r.id, pid: r.pid, mealId: r.mealId || '', photoId: r.photo && r.photo.id, at: c.at, secFromStart: c.t, phase: c.phase,
-        dishNo: c.dishNo, dishName: c.dishName, field: c.field, from: c.from, to: c.to, method: c.method, kind: c.kind,
-        fieldSource: c.source, followupNo: c.followupNo, followupAnswer: c.answer, voiceTranscript: c.voiceTranscript });
+      const cat = c.infoType !== undefined || c.biasType !== undefined ? c : CAT.categorize(c);
+      rows.push({ ...base(r), seq: c.seq, startAt: c.startAt || c.at, at: c.at, secFromStart: c.t,
+        aid: c.aid, aidName: AID_LABEL[c.aid] || (c.method ? `舊版:${c.method}` : ''), via: c.via || c.method,
+        dishNo: c.dishNo, dishDraftName: c.dishDraftName || '', dishName: c.dishName, field: c.field, from: c.from, to: c.to,
+        infoType: cat.infoType || '', biasType: cat.biasType || '', hidden: c.hidden ? 1 : 0, confirmed: c.confirmed ? 1 : 0,
+        taps: c.taps || 1, netZero: c.netZero ? 1 : 0 });
     }
   }
   return toCsv(CORR_HEAD, rows);
 }
 
-module.exports = { MULTI_MEALS, BadRequest, validateRecord, saveRecord, loadRecords, getRecord, summarize, toDishCsv, toCorrectionsCsv, DISH_HEAD, CORR_HEAD };
+module.exports = { OVERTIME_SEC, TEST_PIDS, dishTiming, MULTI_MEALS, BadRequest, validateRecord, saveRecord, loadRecords, getRecord, summarize, toDishCsv, toCorrectionsCsv, DISH_HEAD, CORR_HEAD };

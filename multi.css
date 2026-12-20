@@ -1,4 +1,4 @@
-/* PICTAMEAL 多模態版 — multi.html only (same colour tokens as style.css) */
+/* PICTAMEAL 多模態版（12/17 範本）— multi.html only (same colour tokens as style.css) */
 :root{
   --bg: #f6f4fb; --surface: #fff; --ink: #221c35; --ink-soft: #6b6480;
   --purple: #6d4fe0; --purple-deep: #4e2fc9; --purple-soft: #eeeaff;
@@ -30,27 +30,16 @@ button{ font: inherit; color: inherit; }
 .btn-outline{ background: #fff; border: 1.5px solid var(--line); color: var(--ink); }
 .btn-full{ width: 100%; }
 .btn-big{ font-size: 18px; padding: 16px 40px; }
-.chip-btn{ border: 1.5px solid var(--purple); color: var(--purple); background: #fff; border-radius: 999px; padding: 5px 12px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.chip-btn{ border: 1.5px solid var(--purple); color: var(--purple); background: #fff; border-radius: 999px; padding: 10px 14px; min-height: 44px; font-size: 14px; font-weight: 600; cursor: pointer; }
 
 /* A */
 .start-body{ flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 24px; }
 .brand{ margin: 0; font-size: 34px; letter-spacing: 1px; color: var(--purple-deep); }
 .start-art{ width: min(72vw, 300px); height: auto; }
 
-/* B */
-.grid{ flex: 1; overflow-y: auto; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 0 16px; align-content: start; }
-.grid-item{ position: relative; border: 3px solid transparent; border-radius: 12px; padding: 0; background: #fff; overflow: hidden; aspect-ratio: 1; cursor: pointer; }
-.grid-item img{ width: 100%; height: 100%; object-fit: cover; display: block; }
-.grid-item span{ position: absolute; left: 6px; top: 6px; background: rgba(0,0,0,.55); color: #fff; font-size: 12px; font-weight: 700; border-radius: 999px; min-width: 22px; height: 22px; display: grid; place-items: center; }
-.grid-item.is-picked{ border-color: var(--purple); box-shadow: 0 0 0 3px var(--purple-soft); }
-.grid-item.is-picked::after{ content: "✓"; position: absolute; right: 6px; top: 6px; background: var(--purple); color: #fff; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; }
 
-/* C */
+/* B */
 .card-photo{ width: 100%; border-radius: 14px; display: block; background: #fff; }
-.scenario-card{ margin-top: 14px; background: #fffaf0; border: 1.5px solid #f3d9a3; border-radius: 14px; padding: 14px 16px; }
-.scenario-card h3{ margin: 0 0 6px; font-size: 17px; }
-.card-lead{ margin: 0 0 4px; color: var(--ink-soft); font-size: 14px; }
-.scenario-card ul{ margin: 0; padding-left: 20px; line-height: 1.7; }
 
 /* D */
 .screen-draft .head{ padding-bottom: 4px; }
@@ -145,3 +134,91 @@ button{ font: inherit; color: inherit; }
 .sum-note{ font-size: 12px; color: var(--ink-soft); }
 
 .toast{ position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); background: rgba(34, 28, 53, .92); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 30; max-width: 86vw; }
+
+/* ---------- 12/17: meals, overview, Aids, tag card ---------- */
+.step-tag{ font-size: 13px; font-weight: 700; color: var(--purple-deep); background: var(--purple-soft); border-radius: 999px; padding: 3px 10px; }
+.sub.center{ text-align: center; margin-top: 4px; }
+.card-photo{ margin-top: 4px; }
+.scroll > .sub{ margin: 12px 0 0; }
+.foot-2{ display: flex; gap: 10px; }
+.foot-2 .btn{ flex: 1; padding: 14px 10px; }
+.btn-tall{ padding: 15px 18px; font-size: 18px; }
+.saved-total{ margin-bottom: 10px; }
+.dish-name{ flex: 1; min-width: 0; font-size: 17px; overflow-wrap: anywhere; }
+.dish-name small{ color: var(--ink-soft); font-weight: 500; font-size: 13px; }
+.ov{ display: grid; grid-template-columns: 44px 1fr; gap: 4px 8px; margin: 6px 0 2px; font-size: 14px; }
+.ov dt{ color: var(--ink-soft); }
+.ov dd{ margin: 0; overflow-wrap: anywhere; }
+
+.hint{ margin: 8px 2px 0; font-size: 14px; color: var(--ink-soft); text-align: center; }
+.aid-switch{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 2px 12px 8px; }
+.aid-tab{ border: 1.5px solid var(--purple); background: #fff; color: var(--purple-deep); border-radius: 12px; padding: 9px 4px; font-size: 14px; font-weight: 700; cursor: pointer; min-height: 44px; }
+.aid-tab.is-on{ background: var(--purple); color: #fff; }
+.aid-pick{ display: grid; gap: 8px; }
+.aid-pick-q{ margin: 0 0 2px; font-size: 14px; color: var(--ink-soft); text-align: center; }
+.aid-big{ display: flex; flex-direction: column; align-items: flex-start; gap: 2px; border: 2px solid var(--purple); background: #fff; border-radius: 14px; padding: 11px 14px; cursor: pointer; text-align: left; min-height: 56px; }
+.aid-big b{ font-size: 17px; color: var(--purple-deep); }
+.aid-big small{ font-size: 13px; color: var(--ink-soft); }
+
+.marker.is-on .num{ background: var(--teal); box-shadow: 0 0 0 4px rgba(18, 169, 129, .35); }
+.marker.is-done .num::after{ content: ""; }
+[data-aid="1"] .marker .num{ width: 34px; height: 34px; font-size: 17px; }
+.dish-row{ cursor: default; }
+.dish-row.is-on{ border-color: var(--teal); }
+.ings{ display: block; font-weight: 500; font-size: 12px; color: var(--ink-soft); }
+
+.tagcard{ margin-top: 10px; background: #fff; border: 1.5px solid var(--line); border-radius: 16px; padding: 10px; }
+.tc-top{ display: grid; gap: 8px; padding-bottom: 10px; border-bottom: 1px dashed var(--line); }
+.tc-name{ display: flex; align-items: center; gap: 8px; font-size: 19px; font-weight: 800; overflow-wrap: anywhere; }
+.tc-actions{ display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; }
+.tc-btn{ border: 1.5px solid var(--purple); background: #fff; color: var(--purple-deep); border-radius: 12px; padding: 9px 8px; font-weight: 700; font-size: 15px; cursor: pointer; min-height: 44px; }
+.tc-btn b{ font-weight: 800; }
+.tc-btn.is-on{ background: var(--purple-soft); }
+.tc-left{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.left-btn{ border: 1.5px solid var(--line); background: #fff; border-radius: 10px; padding: 9px 2px; font-size: 14px; font-weight: 700; cursor: pointer; min-height: 44px; }
+.left-btn.is-on{ border-color: var(--teal); background: var(--teal); color: #fff; }
+.tc-tags{ display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 0; }
+.tag{ border: 1.5px solid var(--line); background: var(--bg); border-radius: 999px; padding: 8px 14px; font-weight: 700; font-size: 15px; cursor: pointer; min-height: 42px; }
+.tag.is-on{ border-color: var(--purple); background: var(--purple); color: #fff; }
+.tag-cook{ border-style: solid; }
+.tag-other{ border-style: dashed; }
+.tc-body{ display: block; }
+.tc-body.has-side{ display: grid; grid-template-columns: 58px 1fr; gap: 10px; }
+.tc-side{ display: flex; flex-direction: column; gap: 6px; }
+.side-tag{ position: relative; border: 1.5px solid var(--line); background: #fff; border-radius: 12px; padding: 12px 0; font-size: 17px; font-weight: 800; cursor: pointer; min-height: 48px; }
+.side-tag.is-on{ border-color: var(--purple); background: var(--purple); color: #fff; }
+.side-tag i{ position: absolute; right: 5px; top: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--teal); }
+.tc-panel{ min-width: 0; }
+.tc-label{ margin: 2px 0 4px; font-weight: 700; text-align: center; }
+.tc-label .level{ margin-left: 8px; font-size: 13px; color: #b4471f; background: #ffe7df; border-radius: 6px; padding: 1px 6px; }
+.tc-hint{ margin: 10px 0; color: var(--ink-soft); font-size: 14px; text-align: center; }
+.tagcard .stepper{ margin: 4px 0 10px; }
+.tagcard .units{ gap: 6px; }
+.tagcard .unit-btn{ min-width: 52px; min-height: 44px; padding: 8px 10px; }
+.name-choices{ max-height: 52vh; overflow-y: auto; }
+.name-choices .unit-btn{ min-height: 44px; }
+
+.chat-foot .quick{ margin: 0 0 8px; flex-wrap: nowrap; overflow-x: auto; }
+.chat-foot .quick-btn{ flex: none; min-height: 40px; }
+.msg-tag{ display: block; font-size: 11px; opacity: .75; margin-bottom: 2px; }
+.draft-body .chat-log{ min-height: 60px; }
+[data-aid="2"] .dish-row, [data-aid="3"] .dish-row{ padding: 5px 8px; font-size: 14px; }
+[data-aid="2"] .photo img, [data-aid="3"] .photo img{ max-height: 24vh; }
+
+/* stage 2 + review fixes */
+.quick-btn{ min-height: 44px; min-width: 44px; }
+.tag{ min-height: 44px; }
+.marker::before{ content: ""; position: absolute; left: 50%; top: 14px; width: 48px; height: 48px; transform: translate(-50%, -50%); }
+.extra-dishes{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.clear-btn{ display: block; margin: 10px auto 0; border: 0; background: none; color: var(--ink-soft); text-decoration: underline; font-size: 14px; min-height: 44px; cursor: pointer; }
+.confirm-box{ margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.confirm-box p{ margin: 0 0 4px; font-size: 14px; color: var(--purple-deep); font-weight: 600; }
+.quick-btn.is-main{ background: var(--purple); color: #fff; }
+@media (max-height: 760px){
+  [data-aid="1"] .photo img{ max-height: 24vh; }
+  .tagcard{ padding: 8px; }
+  .tc-top{ gap: 6px; padding-bottom: 8px; }
+  .tagcard .stepper{ margin: 2px 0 6px; }
+}
+.tc-title{ flex: 1; min-width: 0; }
+.tc-name .kcal{ font-size: 15px; }

@@ -877,7 +877,7 @@ app.get('/api/admin/photo', async (req, res) => {
 const multiRecords = require('./multi-records');
 app.post('/api/multi/records', async (req, res) => {
   try {
-    const out = await multiRecords.saveRecord(studyDb(), req.body);
+    const out = await multiRecords.saveRecord(studyDb(), req.body, { aiModel: OPENAI_MODEL });
     res.json({ ok: true, ...out });
   } catch (err) {
     if (err instanceof multiRecords.BadRequest) return res.status(400).json({ ok: false, error: err.message });
@@ -885,10 +885,28 @@ app.post('/api/multi/records', async (req, res) => {
     res.status(500).json({ ok: false, error: '紀錄暫時無法寫入,稍後會自動重試。' });
   }
 });
+// 多模態版 AI 修正（Aid 2 不追問／Aid 3 對話）— its own rules, chat.js untouched
+app.post('/api/multi/chat', async (req, res) => {
+  if (!OPENAI_API_KEY) {
+    return res.status(500).json({ error: '伺服器還沒設定 OPENAI_API_KEY 環境變數,請先在部署平台設定金鑰。' });
+  }
+  try {
+    let names = [];
+    try { names = require('./nutrition-db').foodNames(); } catch (e) { /* hint guard then uses the record only */ }
+    const { httpStatus, ...payload } = await require('./multi-chat')
+      .chat(req.body, messages => callOpenAIVision(null, messages, 900), { foodNames: names, model: OPENAI_MODEL });
+    res.status(httpStatus).json(payload);
+  } catch (err) {
+    console.error('[multi chat] failed:', err.message);
+    res.status(502).json({ error: '對話暫時失敗,請再試一次。' });
+  }
+});
 function multiFilters(q){
   return {
     pid: typeof q.pid === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(q.pid) ? q.pid : null,
-    mealId: typeof q.meal === 'string' && /^[A-Za-z0-9_-]{1,20}$/.test(q.meal) ? q.meal : null
+    mealId: typeof q.meal === 'string' && /^[A-Za-z0-9_-]{1,20}$/.test(q.meal) ? q.meal : null,
+    hideTest: q.hideTest === '1',
+    hidePractice: q.hidePractice === '1'
   };
 }
 app.get('/api/admin/multi/records', async (req, res) => {
