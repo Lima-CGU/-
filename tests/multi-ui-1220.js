@@ -80,7 +80,9 @@ fs.mkdirSync(OUT, { recursive: true });
   // 回總覽也是綠色，並有「已修改／推測」
   await page.click('#mBackOverviewBtn');
   s = await states('#mOverviewOverlay .marker .num');
-  assert.strictEqual(s[0], 'done'); assert.ok(s.slice(1).every(x => x === 'draft'));
+  assert.strictEqual(s[0], 'done'); assert.ok(s.slice(1).every(x => x === 'on'), 'overview: unchanged dishes are solid purple, never hollow');
+  const lst = await states('#mOverviewList .num');
+  assert.strictEqual(lst[0], 'done'); assert.ok(lst.slice(1).every(x => x === 'on'));
   assert.ok(await page.locator('#mOverviewList .fs-mod').count() >= 1);
   assert.ok(await page.locator('#mOverviewList .fs-guess').count() >= 5);
   assert.strictEqual(await page.locator('#mOverviewList .saved-dish').first().locator('.mod-tag').count(), 1);
