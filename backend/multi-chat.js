@@ -27,18 +27,20 @@ const UNIT_ALIAS = { 塊: '個', 粒: '顆', 茶匙: '匙', 湯匙: '匙', 公�
 const LEFTOVER = ['none', 'some', 'half', 'lots'];
 const LEVELS = { salt: ['偏鹹', '偏淡'], sugar: ['偏甜', '不甜'], oil: ['偏油', '少油'] };
 const PLATE = ['比較大', '比較小'];
+const SWEETNESS = ['無糖', '微糖', '半糖', '全糖'];
+const sweetSaid = (v, text) => text.includes(v) || (v === '無糖' && /不加糖|沒加糖|沒有加糖|沒放糖/.test(text)) || (v === '微糖' && /少糖/.test(text));
 const OFF_TOPIC_REPLY = '我只能協助記錄這一餐吃了什麼喔～請告訴我哪裡要修改。';
 
 const SYSTEM_PROMPT = `你是飲食紀錄的修正助手。使用者正在修正一份 AI 草稿（一餐的菜色清單）。只根據使用者說的話更新紀錄。
 繁體中文、口語、簡短（最多 2 行）。只回 JSON。
 
-紀錄每道菜的欄位：name 菜名、ingredients 食材、amount＋unit 份量、cooking 烹調、leftover 剩多少、oil/salt/sugar 油鹽糖、plate 盤子大小、notes 備註。
+紀錄每道菜的欄位：name 菜名、ingredients 食材、amount＋unit 份量、cooking 烹調、sweetness 飲料甜度（無糖／微糖／半糖／全糖）、leftover 剩多少、oil/salt/sugar 油鹽糖、plate 盤子大小、notes 備註。
 
 規則：
 1. 只做使用者明確說的修改。沒提到的欄位不要動。
 2. 不能自己猜數字：使用者沒說數字，就不要填數字。「很鹹」只記 level 偏鹹，不能換成「鹽 1 匙」；「吃很多」不能變成 2 份。
-3. 不能主動提示答案：不要主動問或說出使用者沒提過的食物（例如不能問「白飯下面是不是還有東西」「裡面有沒有包肉」）。追問只能問使用者自己提到但不清楚的事。
-4. 隱藏食物：使用者說某道菜「裡面包／夾／裡面有」某食物 → addIngredient 到那道菜（例如饅頭裡包香腸 → 饅頭加食材香腸；可以 rename 成使用者說的組合名稱，但只有使用者說出名稱時）。在某道菜「下面／旁邊／另外」的食物 → addDish 新的一道菜。
+3. 不能主動提示答案：不要主動問或說出使用者沒提過的食物（例如不能問「這道菜下面是不是還有東西」「裡面有沒有包東西」）。追問只能問使用者自己提到但不清楚的事。
+4. 隱藏食物：使用者說某道菜「裡面包／夾／裡面有」某食物 → addIngredient 到那道菜（例如「蛋餅裡包玉米」→ 蛋餅加食材玉米；可以 rename 成使用者說的組合名稱，但只有使用者說出名稱時）。在某道菜「下面／旁邊／另外」的食物 → addDish 新的一道菜。
 5. 剩多少：「剩一些」some、「剩一半／吃一半」half、「剩很多」lots、「全吃完」none → leftover。吃之前的份量（盤上本來有多少）才用 amount。
 6. 份量單位只能用：碗 盤 杯 份 個 顆 片 隻 條 克 匙。烹調只能用：炒 炸 蒸 煮 烤 滷 煎 燉 生食。
 7. 盤子／碗的大小（「盤子比較大」）→ plate：比較大／比較小，不要改 amount。
@@ -53,11 +55,12 @@ ops 格式（no＝菜的編號）：
 {"op":"leftover","no":1,"leftover":"half"}
 {"op":"level","no":1,"field":"salt","level":"偏鹹"}   （salt: 偏鹹/偏淡；sugar: 偏甜/不甜；oil: 偏油/少油）
 {"op":"extra","no":1,"field":"sugar","amount":1,"unit":"匙"}   （使用者說了數字才用）
-{"op":"addIngredient","no":1,"name":"香腸","amount":null,"unit":null}
+{"op":"addIngredient","no":1,"name":"玉米","amount":null,"unit":null}
 {"op":"ingredientAmount","no":1,"name":"玉米","amount":2,"unit":"匙"}
 {"op":"ratio","no":1,"ratio":[2,1,1]}
-{"op":"addDish","name":"滷蛋","category":"food","amount":1,"unit":"顆","cooking":"滷"}
+{"op":"addDish","name":"布丁","category":"food","amount":1,"unit":"個","cooking":null}
 {"op":"plate","no":1,"plate":"比較大"}
+{"op":"sweetness","no":6,"sweetness":"微糖"}   （只有飲料，使用者說了甜度才用）
 {"op":"note","no":1,"note":"…"}
 
 輸出：{"reply":"一句確認","ops":[],"question":null,"offTopic":false,"suggestions":[]}`;
@@ -75,41 +78,56 @@ function cnNumber(s){
   if (/^[一二兩三四五六七八九]十[一二三四五六七八九]$/.test(s)) return CN[s[0]] * 10 + CN[s[2]];
   return s.length === 1 && CN[s] != null ? CN[s] : null;
 }
-/** Every number in the text (半 = 0.5, 一碗半 = 1.5, 1.5, 三, 十二 …). */
-function numbersIn(text){
-  const t = String(text || '').replace(/[０-９．]/g, c => c === '．' ? '.' : String.fromCharCode(c.charCodeAt(0) - 0xfee0));
-  const out = new Set();
-  for (const m of t.matchAll(/\d+(?:\.\d+)?/g)) out.add(Number(m[0]));
-  for (const m of t.matchAll(/[一二兩三四五六七八九十]{1,3}/g)){
-    const n = cnNumber(m[0]);
-    if (n != null){
-      out.add(n);
-      // 一碗半 / 一個半 / 兩顆半
-      const after = t.slice(m.index + m[0].length, m.index + m[0].length + 2);
-      if (/^[碗盤杯份個顆片隻條匙]?半/.test(after)) out.add(n + 0.5);
-    }
+// words whose Chinese numeral is not a quantity (一些, 四季豆, 三色, 第 5 道 …) and 剩一半 / 吃一半 (= leftover)
+const NOT_A_NUMBER = /一些|一點|一下|一樣|一起|一直|一定|一般|一共|四季|三色|五花|五香|七分熟|十足|[剩吃]了?一半|一半|第\s*[\d一二兩三四五六七八九十]+\s*道?/g;
+const UNIT_RE = '(茶匙|湯匙|公克|[碗盤杯份個顆片隻條匙克塊粒g])';
+function normDigits(text){
+  return String(text || '').replace(/[０-９．]/g, c => c === '．' ? '.' : String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+}
+/** Every quantity in the text: [{ n, unit|null }] (半碗 = 0.5 碗, 一碗半 = 1.5 碗, 1.5, 三, 十二 …). */
+function quantitiesIn(text){
+  const t = normDigits(text).replace(NOT_A_NUMBER, m => ' '.repeat(m.length));
+  const out = [];
+  const re = new RegExp('(\\d+(?:\\.\\d+)?|[一二兩三四五六七八九十]{1,3})\\s*' + UNIT_RE + '?(半)?', 'g');
+  for (const m of t.matchAll(re)){
+    const n = /\d/.test(m[1]) ? Number(m[1]) : cnNumber(m[1]);
+    if (n == null) continue;
+    const unit = m[2] ? (UNIT_ALIAS[m[2]] || m[2]) : null;
+    out.push({ n: m[3] && unit ? n + 0.5 : n, unit });
   }
-  if (/半/.test(t)) out.add(0.5);
+  for (const m of t.matchAll(new RegExp('半\\s*' + UNIT_RE, 'g'))) out.push({ n: 0.5, unit: UNIT_ALIAS[m[1]] || m[1] });
   return out;
 }
-const said = (value, text) => typeof value === 'number' && Number.isFinite(value) && [...numbersIn(text)].some(n => Math.abs(n - value) < 1e-6);
+function numbersIn(text){ return new Set(quantitiesIn(text).map(q => q.n)); }
+const same = (a, b) => Math.abs(a - b) < 1e-6;
+const said = (value, text) => typeof value === 'number' && Number.isFinite(value) && quantitiesIn(text).some(q => same(q.n, value));
+/** value said together with this unit (or with no unit at all when the unit is the dish's current one) */
+const saidWithUnit = (value, unit, text, currentUnit) => quantitiesIn(text).some(q => same(q.n, value) && (q.unit === unit || (!q.unit && unit === currentUnit)));
+/** value said in the same clause as the seasoning word (鹽 / 糖 / 油) */
+const EXTRA_WORD = { salt: '鹽', sugar: '糖', oil: '油' };
+const saidFor = (value, field, text) => normDigits(text).split(/[，,。；;！!？?\n]/).some(c => c.includes(EXTRA_WORD[field]) && said(value, c));
+/** a sentence with a number the user did not say (digits, 一匙, 兩碗 …) */
+function hasUnsaidNumber(sentence, text){
+  const qs = quantitiesIn(sentence).filter(q => q.unit || /\d/.test(sentence));
+  const fields = Object.keys(EXTRA_WORD).filter(f => sentence.includes(EXTRA_WORD[f]));
+  return qs.some(q => !said(q.n, text) || fields.some(f => !saidFor(q.n, f, text)));
+}
 
 /* ---------- hint guard ---------- */
 const clean = s => String(s || '').replace(/\s+/g, '').trim();
-function overlaps2(a, b){
-  a = clean(a); b = clean(b);
-  for (let i = 0; i + 2 <= a.length; i++) if (b.includes(a.slice(i, i + 2))) return true;
-  return false;
-}
 /** Food names in `text` that are in neither the record nor the user's words. */
 function leakedFoods(text, allowedText, foodNames){
   const t = clean(text);
   if (!t) return [];
   return foodNames.filter(n => n.length >= 2 && t.includes(n) && !allowedText.includes(n));
 }
-function dropLeakySentences(text, allowedText, foodNames){
-  const parts = String(text || '').split(/(?<=[。！？!?\n])/);
-  return parts.filter(p => !leakedFoods(p, allowedText, foodNames).length).join('').trim();
+// hint phrasing (下面還有東西嗎 / 裡面有包肉嗎) — allowed only when the user used that word in this message
+const HINT_WORDS = ['下面', '底下', '下方', '裡面', '裡頭', '包', '夾', '藏', '看不到', '沒拍到', '別的', '其他東西', '還有'];
+const hintsIn = (s, message) => HINT_WORDS.some(w => s.includes(w) && !message.includes(w)) || /肉|蛋|菜|豆/.test(s) && /還有|有沒有|是不是/.test(s) && !/還有|有沒有|是不是/.test(message);
+const isQuestion = s => /[？?]\s*$|[嗎呢]\s*[。]?\s*$/.test(s.trim());
+const sentences = text => String(text || '').split(/(?<=[。！？!?\n])/).map(s => s).filter(s => s.trim());
+function dropLeakySentences(text, allowedText, foodNames, message = ''){
+  return sentences(text).filter(p => !leakedFoods(p, allowedText, foodNames).length && !hintsIn(p, message) && !hasUnsaidNumber(p, message)).join('').trim();
 }
 
 /* ---------- request ---------- */
@@ -126,7 +144,7 @@ function parseRequest(b){
     ingredients: (Array.isArray(d.ingredients) ? d.ingredients : []).slice(0, 8).map(i => String(i && i.name || i || '').slice(0, 20)).filter(Boolean),
     leftover: LEFTOVER.includes(d.leftover) ? d.leftover : null,
     salt: typeof d.salt === 'string' ? d.salt.slice(0, 20) : '', sugar: typeof d.sugar === 'string' ? d.sugar.slice(0, 20) : '',
-    oil: typeof d.oil === 'string' ? d.oil.slice(0, 20) : '', plate: typeof d.plate === 'string' ? d.plate.slice(0, 6) : '',
+    oil: typeof d.oil === 'string' ? d.oil.slice(0, 20) : '', sweetness: SWEETNESS.includes(d.sweetness) ? d.sweetness : '', plate: typeof d.plate === 'string' ? d.plate.slice(0, 6) : '',
     onPhoto: d.onPhoto !== false
   })).filter(d => Number.isInteger(d.no) && d.no > 0 && d.name);
   const history = (Array.isArray(b.history) ? b.history : []).slice(-12)
@@ -140,6 +158,7 @@ function describe(d){
   const parts = [`第 ${d.no} 道：${d.name}`, `食材 ${d.ingredients.join('、') || '—'}`,
     `份量 ${d.amount == null ? '未填' : d.amount + ' ' + (d.unit || '')}`];
   if (d.category !== 'beverage') parts.push(`烹調 ${d.cooking || '—'}`);
+  else parts.push(`甜度 ${d.sweetness || '未填'}`);
   if (d.leftover) parts.push(LEFT_TEXT[d.leftover]);
   ['oil', 'salt', 'sugar'].forEach(k => { if (d[k]) parts.push(`${{ oil: '油', salt: '鹽', sugar: '糖' }[k]} ${d[k]}`); });
   if (d.plate) parts.push(`盤子${d.plate}`);
@@ -169,7 +188,8 @@ function validate(parsed, req, foodNames = []){
   const userText = [req.message, ...req.history.filter(h => h.role === 'user').map(h => h.content)].join('\n');
   const recordText = req.dishes.map(d => [d.name, ...d.ingredients].join('|')).join('|');
   const allowed = clean(`${recordText}|${userText}`);
-  const fromUser = name => clean(req.message).includes(clean(name)) || overlaps2(name, req.message);
+  // a new name / food must be the user's own words in THIS message (no bigram overlap: 「炒高麗菜綠豆芽」 ≠ 「高麗菜是炒的」)
+  const fromUser = name => !!clean(name) && clean(req.message).includes(clean(name));
   if (p.offTopic === true){
     return { reply: OFF_TOPIC_REPLY, ops: [], question: null, isClarification: false, suggestions: [], offTopic: true, dropped: [] };
   }
@@ -196,7 +216,10 @@ function validate(parsed, req, foodNames = []){
       case 'amount': {
         const unit = unitOf(o.unit) || (d && d.unit) || null;
         const amount = num(o.amount, 'amount');
-        if (d && amount != null && unit) ops.push({ op: 'amount', no: d.no, amount, unit });
+        if (d && amount != null && unit){
+          if (saidWithUnit(amount, unit, req.message, d.unit)) ops.push({ op: 'amount', no: d.no, amount, unit });
+          else dropped.push({ op: 'amount', reason: 'unit-not-said', value: amount, unit });
+        }
         break;
       }
       case 'cooking': {
@@ -213,7 +236,10 @@ function validate(parsed, req, foodNames = []){
       case 'extra': {
         const amount = num(o.amount, 'extra');
         const unit = o.unit === '克' || o.unit === '公克' ? '克' : '匙';
-        if (d && LEVELS[o.field] && amount != null) ops.push({ op: 'extra', no: d.no, field: o.field, amount, unit });
+        if (d && LEVELS[o.field] && amount != null){
+          if (saidFor(amount, o.field, req.message)) ops.push({ op: 'extra', no: d.no, field: o.field, amount, unit });
+          else dropped.push({ op: 'extra', reason: 'not-said-for-field', value: amount, field: o.field });
+        }
         break;
       }
       case 'addIngredient': {
@@ -228,7 +254,7 @@ function validate(parsed, req, foodNames = []){
         const name = str(o.name, 20);
         const amount = num(o.amount, 'ingredientAmount');
         const unit = unitOf(o.unit);
-        if (d && d.ingredients.includes(name) && amount != null && unit) ops.push({ op: 'ingredientAmount', no: d.no, name, amount, unit });
+        if (d && d.ingredients.includes(name) && amount != null && unit && saidWithUnit(amount, unit, req.message, null)) ops.push({ op: 'ingredientAmount', no: d.no, name, amount, unit });
         break;
       }
       case 'addDish': {
@@ -240,12 +266,18 @@ function validate(parsed, req, foodNames = []){
           amount, unit: amount != null ? unitOf(o.unit) : null, cooking: cookingOf(o.cooking) });
         break;
       }
+      case 'sweetness':
+        if (d && d.category === 'beverage' && SWEETNESS.includes(o.sweetness)){
+          if (sweetSaid(o.sweetness, req.message)) ops.push({ op: 'sweetness', no: d.no, sweetness: o.sweetness });
+          else dropped.push({ op: 'sweetness', reason: 'not-said', value: o.sweetness });
+        }
+        break;
       case 'plate':
         if (d && PLATE.includes(o.plate)) ops.push({ op: 'plate', no: d.no, plate: o.plate });
         break;
       case 'note': {
         const note = str(o.note, 60);
-        if (d && note && !leakedFoods(note, allowed, foodNames).length && !/\d/.test(note.replace(/[0-9]/g, m => (said(Number(m), req.message) ? '' : m)))) ops.push({ op: 'note', no: d.no, note });
+        if (d && note && !leakedFoods(note, allowed, foodNames).length && !hintsIn(note, req.message) && !hasUnsaidNumber(note, req.message)) ops.push({ op: 'note', no: d.no, note });
         break;
       }
       default: break;
@@ -259,17 +291,23 @@ function validate(parsed, req, foodNames = []){
   const parsedRatio = comp ? composite.parseRatio(req.message, parts) : null;
   const opsNoRatio = ops.filter(o => o.op !== 'ratio');
   if (parsedRatio && parsedRatio.ratio) opsNoRatio.push({ op: 'ratio', no: comp.no, parts, ratio: parsedRatio.ratio });
-  else if (parsedRatio && parsedRatio.vague) ratioAsk = comp;
+  else if (parsedRatio && parsedRatio.vague && !/剩|吃/.test(req.message)) ratioAsk = comp;   // 剩一半 = leftover, not a ratio
 
   const canAsk = req.aid === 3 && req.askedCount < MAX_QUESTIONS;
-  let question = canAsk ? dropLeakySentences(str(p.question, 120), allowed, foodNames) : '';
+  // one question at most, and only in Aid 3 while questions remain; a question hidden in reply counts as the question
+  const firstQ = t => sentences(t).find(isQuestion) || '';
+  let replyParts = sentences(dropLeakySentences(str(p.reply, 200), allowed, foodNames, req.message))
+    .filter(s => !/熱量|kcal|大卡|蛋白質|脂肪|醣|碳水|鈉|已存檔|記錄完成|記錄好了/.test(s));
+  let question = canAsk ? firstQ(dropLeakySentences(str(p.question, 120), allowed, foodNames, req.message)) : '';
+  if (canAsk && !question) question = replyParts.find(isQuestion) || '';
   if (canAsk && !question && ratioAsk && !opsNoRatio.length) question = `${ratioAsk.name}的${parts.join('、')}大約是幾比幾呢？（例如 2:1:1）`;
-  let reply = dropLeakySentences(str(p.reply, 200), allowed, foodNames)
-    .split('\n').filter(s => !/熱量|kcal|大卡|蛋白質|脂肪|醣|碳水|鈉|已存檔|記錄完成|記錄好了/.test(s)).join('\n');
-  if (question && !reply.includes(question)) reply = reply ? `${reply}\n${question}` : question;
+  replyParts = replyParts.filter(s => !isQuestion(s));
+  let reply = replyParts.join('').trim();
+  question = question.trim();
+  if (question) reply = reply ? `${reply}\n${question}` : question;
   const suggestions = (Array.isArray(p.suggestions) ? p.suggestions : [])
     .map(s => str(s, 20)).filter(s => s && s.length <= 10 && !/\d|[一二兩三四五六七八九十]\s*[碗盤杯份個顆片隻條匙克]/.test(s)
-      && !leakedFoods(s, allowed, foodNames).length && !/熱量|kcal|健康|營養/.test(s))
+      && !leakedFoods(s, allowed, foodNames).length && !hintsIn(s, '') && !isQuestion(s) && !/熱量|kcal|健康|營養/.test(s))
     .filter((s, i, a) => a.indexOf(s) === i).slice(0, 3);
   return { reply, ops: opsNoRatio, question: question || null, isClarification: !!question, suggestions, offTopic: false, dropped };
 }
@@ -281,4 +319,4 @@ async function chat(body, askAI, { foodNames = [], model = null } = {}){
   return { httpStatus: 200, ...validate(parsed, req, foodNames), model };
 }
 
-module.exports = { chat, parseRequest, buildMessages, validate, numbersIn, said, leakedFoods, COOKING, UNITS, MAX_QUESTIONS, OFF_TOPIC_REPLY };
+module.exports = { chat, parseRequest, buildMessages, validate, numbersIn, quantitiesIn, said, saidWithUnit, hintsIn, isQuestion, leakedFoods, COOKING, UNITS, MAX_QUESTIONS, OFF_TOPIC_REPLY };

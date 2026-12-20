@@ -687,7 +687,7 @@ python3 -m http.server 8000
 - **進入**：`index.html?study=multi&pid=P001`（沒有 pid 記為 `TEST`）。index.html 只在有 `study=multi` 時導向 `multi.html`。
 - **檔案**：`multi.html`、`multi.js`、`multi.css`、`multi/multi-config.json`（固定 AI 草稿）、`multi/meal1–3.jpg`。後端：`backend/multi-chat.js`（AI 規則）、`backend/multi-categories.js`（修正類別，前後端共用）、`backend/multi-records.js`。後台：`admin-multi.html` + `admin-multi.js`（密碼同 `admin.html`）。
 - **固定順序**：練習餐（meal3）→ 第 1 餐 Meal A（meal1）→ 第 2 餐 Meal B（meal2）→「已完成，謝謝您」。重新整理會從同一餐重來；3 餐都完成後重新整理停在結束畫面（換 `?pid=` 才會開新的一輪）。
-- **固定 AI 草稿**：`multi/multi-config.json`（`draftVersion`、每餐 `dishes`：name、foodType、x／y 標記位置（照片寬高 %）、amount、unit、cooking、ingredients ≤ 3；`nameChoices`＝Aid 1「改菜名」清單）。所有人看到同一份；不呼叫 `/api/detect`。研究人員改草稿時請一併改 `draftVersion`。**標準答案不要放進這個檔案**（公開 repo）；私有版本放 `multi-private/multi-config.json`，用 `&photoset=private` 讀。
+- **固定 AI 草稿**：`multi/multi-config.json`（`draftVersion`、每餐 `dishes`：name、foodType、x／y 標記位置（照片寬高 %）、amount、unit、cooking、ingredients ≤ 3；`nameChoices`＝Aid 1「改菜名」清單，一個陣列：3 餐出現的菜＋相近菜色約 46 項，不標哪個是正解，研究人員可直接增刪；不用老師的 1000 筆資料）。飲料（foodType beverage）可設 `sweetness`（無糖／微糖／半糖／全糖），Aid 1 標籤卡用「甜度」取代「烹調」，Aid 2/3 只有使用者說出甜度才改；修正紀錄 field `sweetness`、CSV(a) `draftSweetness`／`finalSweetness`。總覽、D 清單、Aid 1 標籤卡都顯示 kcal。背景問卷與 SUS 不在 app 內（紙本／Google 表單）。所有人看到同一份；不呼叫 `/api/detect`。研究人員改草稿時請一併改 `draftVersion`。**標準答案不要放進這個檔案**（公開 repo）；私有版本放 `multi-private/multi-config.json`，用 `&photoset=private` 讀。
 - **流程**：照片 → AI 紀錄總覽 →「下一步」→ D（照片＋菜色）→「修改」→ 選 Aid（之後上方可隨時切換）→「回到總覽」→「完成」→ 下一餐。情境卡是紙本，APP 不顯示。
 - **Aid 1 點選**：點照片上的數字選菜（補充的菜在照片下方的按鈕）→ 菜名排（改菜名＝清單、改份量、剩多少：全吃完／剩一些／剩一半／剩很多）→ 標籤：食材 → 烹調 → 其他（左邊出現油、鹽、糖）。−／＋ 一格 0.5（克一格 10）、單位格依食物類型；食材與油鹽糖可「清除」。不能新增食物或食材。
 - **Aid 2 語音打字輸入**：AI 不追問，直接填入，回覆「已填入：…」。**Aid 3 對話**：AI 可追問（每餐最多 2 題），提出的修改要受試者按「確認更新」才寫入。兩者都有 🎤、打字、AI 的 3 個選項按鈕。
@@ -712,7 +712,7 @@ python3 -m http.server 8000
 1. 在專案根目錄建立 `multi-private/`（已列在 `.gitignore`，不會被 commit）。
 2. 放照片（JPG/PNG）與 `multi-private/multi-config.json`，格式與 `multi/multi-config.json` 相同：
    ```json
-   { "draftVersion": "private-v1", "meals": [ { "id": "A", "kind": "A", "label": "第 1 餐", "image": "meal1.jpg", "dishes": [ … ] } ], "nameChoices": { … } }
+   { "draftVersion": "private-v1", "meals": [ { "id": "A", "kind": "A", "label": "第 1 餐", "image": "meal1.jpg", "dishes": [ … ] } ], "nameChoices": [ … ] }
    ```
    `image` 寫相對於 `multi-private/` 的檔名。標準答案請另存在 `multi-private/`（App 不讀它）。
 3. 用本機伺服器開 `http://localhost:5600/index.html?study=multi&photoset=private&pid=P001`。GitHub Pages 上沒有這個資料夾，所以網站上只會用 `multi/multi-config.json`。

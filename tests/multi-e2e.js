@@ -143,6 +143,16 @@ const PER_UNIT = { 白飯: 200, 炸雞腿: 300, 滷蛋: 70 };
   await page.click('[data-act="name"]');
   await page.waitForSelector('#mNameSheet:not([hidden])');
   await page.click('#mNameCancel');
+  // the rename list comes from multi-config.json nameChoices (a flat list)
+  // beverage 綠茶: 甜度 tag (無糖／微糖／半糖／全糖), no 烹調; kcal shown on the card
+  await page.click('.marker[aria-label="6 綠茶"]');
+  const drinkTags = (await page.locator('.tc-tags .tag').allTextContents()).map(t => t.replace(/：.*/, ''));
+  assert.ok(drinkTags.includes('甜度') && !drinkTags.includes('烹調'), 'drink tags ' + drinkTags);
+  await page.click('.tag[data-tab="sweet"]');
+  assert.deepStrictEqual(await page.locator('[data-sweet]').allTextContents(), ['無糖', '微糖', '半糖', '全糖']);
+  await page.click('[data-sweet="半糖"]');
+  await shot('07b-aid1-drink');
+  assert.strictEqual(await page.evaluate(() => window.__multi.dishes.find(d => d.no === 6).sweetness), '半糖');
 
   // Aid 2: hidden food
   await page.click('.aid-tab[data-aid="2"]');
@@ -219,6 +229,9 @@ const PER_UNIT = { 白飯: 200, 炸雞腿: 300, 滷蛋: 70 };
   assert.ok(find('dish-add', 2) && find('dish-add', 2).to.startsWith('滷蛋'));
   assert.ok(find('cooking', 3) && find('cooking', 3).to === '炒');
   assert.ok(find('salt', 3) && find('salt', 3).to === '偏鹹');
+  assert.ok(find('salt', 3).biasType === '口味');
+  assert.ok(find('sweetness', 1) && find('sweetness', 1).to === '半糖' && find('sweetness', 1).biasType === '額外添加');
+  assert.strictEqual(A.dishes.find(d => d.no === 6).sweetness, '半糖');
   assert.ok(A.aidSwitchCount >= 2);
   assert.deepStrictEqual(A.aidsUsed, [1, 2, 3]);
   assert.strictEqual(uploads[0].corrections.length, 0);
@@ -255,7 +268,7 @@ const PER_UNIT = { 白飯: 200, 炸雞腿: 300, 滷蛋: 70 };
   assert.ok(all.every(r => r.aiModel === 'gpt-test-model'));
   const dishCsv = mr.toDishCsv(all), corrCsv = mr.toCorrectionsCsv(all);
   const head = csv => csv.replace(/^\ufeff/, '').split('\r\n')[0].split(',');
-  for (const col of ['pid', 'mealKind', 'draftName', 'finalName', 'aidsUsed', 'firstEditAt', 'lastEditAt', 'overtime9', 'aiModel', 'appVersion']) assert.ok(head(dishCsv).includes(col), 'dish csv ' + col);
+  for (const col of ['pid', 'mealKind', 'draftName', 'finalName', 'aidsUsed', 'firstEditAt', 'lastEditAt', 'overtime9', 'finalSweetness', 'aiModel', 'appVersion']) assert.ok(head(dishCsv).includes(col), 'dish csv ' + col);
   for (const col of ['pid', 'mealKind', 'dishName', 'field', 'from', 'to', 'aid', 'infoType', 'biasType', 'at', 'aiModel', 'appVersion']) assert.ok(head(corrCsv).includes(col), 'corr csv ' + col);
   assert.match(corrCsv, /隱藏食物/); assert.match(dishCsv, /練習/);
   const admin = await browser.newPage({ viewport: { width: 1200, height: 1000 }, deviceScaleFactor: 1 });

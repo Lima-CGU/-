@@ -220,3 +220,5 @@ button{ font: inherit; color: inherit; }
   .tc-top{ gap: 6px; padding-bottom: 8px; }
   .tagcard .stepper{ margin: 2px 0 6px; }
 }
+.tc-title{ flex: 1; min-width: 0; }
+.tc-name .kcal{ font-size: 15px; }

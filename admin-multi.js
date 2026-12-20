@@ -70,7 +70,7 @@
 
   /* one meal: 修正紀錄表 (every row from the same record as the list row) */
   const FIELD_LABEL = { name: '菜名', amount: '份量', cooking: '烹調', leftover: '剩多少', oil: '油', salt: '鹽', sugar: '糖', plate: '盤子大小',
-    ratio: '比例', 'dish-add': '新增菜', 'ingredient-add': '新增食材', note: '備註', unit: '單位', taste: '口味', add: '新增' };
+    ratio: '比例', sweetness: '甜度', 'dish-add': '新增菜', 'ingredient-add': '新增食材', note: '備註', unit: '單位', taste: '口味', add: '新增' };
   const fieldLabel = f => FIELD_LABEL[f] || (String(f).startsWith('ingredient:') ? `食材份量：${String(f).slice(11)}` : f);
   const VIA = { tap: '點選', voice: '語音', typed: '打字', suggestion: '選項按鈕', button: '按鈕', typing: '打字' };
   let detailToken = 0;
@@ -99,13 +99,13 @@
           <td>${esc(c.infoType || '')}</td><td>${esc(c.biasType || '')}</td></tr>`).join('') || '<tr><td colspan="10">沒有修正</td></tr>'}
         </tbody></table></div>
         <h3>每道菜：草稿 → 最終</h3>
-        <div class="mm-scroll"><table class="mm-table"><thead><tr><th>#</th><th>菜名</th><th>食材</th><th>份量</th><th>烹調</th><th>剩多少</th><th>油／鹽／糖</th><th>用過的 Aid</th><th>第一次 → 最後一次修正</th><th>停留(秒)</th><th>逾時</th></tr></thead><tbody>
+        <div class="mm-scroll"><table class="mm-table"><thead><tr><th>#</th><th>菜名</th><th>食材</th><th>份量</th><th>烹調／甜度</th><th>剩多少</th><th>油／鹽／糖</th><th>用過的 Aid</th><th>第一次 → 最後一次修正</th><th>停留(秒)</th><th>逾時</th></tr></thead><tbody>
         ${(r.dishes || []).map(d => { const dr = d.draft || {}; const span = secs(d.firstEditAt, d.lastEditAt); const over = (d.dwellSec || 0) > 300 || (span || 0) > 300;
           const diff = (a, b) => (a != null && a !== '' && String(a) !== String(b) ? `<small>${esc(a)} →</small> ` : '') + esc(b == null || b === '' ? '—' : b);
           const ex = ['oil', 'salt', 'sugar'].map(k => d[k] && d[k].text ? d[k].text : '').map(x => x || '—').join('／');
           return `<tr><td>${num(d.no)}</td><td>${d.draft ? diff(dr.name, d.name) : esc(d.name) + '<br><small>（使用者補充）</small>'}</td>
             <td>${diff((dr.ingredients || []).join('、'), (d.ingredients || []).map(i => i.name || i).join('、'))}</td><td>${diff(dr.amountText, d.amountText)}</td>
-            <td>${diff(dr.cooking, d.cooking)}</td><td>${esc(d.leftoverText || '—')}</td><td>${esc(ex)}</td><td>${esc(aidsText(d.aidsUsed))}</td>
+            <td>${d.category === 'beverage' ? diff(dr.sweetness, d.sweetness) : diff(dr.cooking, d.cooking)}</td><td>${esc(d.leftoverText || '—')}</td><td>${esc(ex)}</td><td>${esc(aidsText(d.aidsUsed))}</td>
             <td>${d.firstEditAt ? `${clock(d.firstEditAt)} → ${clock(d.lastEditAt)}` : '—'}</td><td>${num(d.dwellSec)}</td><td>${over ? '<span class="mm-tag t-over">#9 逾時</span>' : ''}</td></tr>`; }).join('')}
         </tbody></table></div>
         <h3>Aid 選擇與切換</h3>

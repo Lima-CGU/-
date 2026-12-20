@@ -18,12 +18,15 @@
     if (f === 'amount') return { infoType: '份量或單位', biasType: '份量' };
     if (f === 'cooking') return { infoType: '烹調方式', biasType: '烹調方式' };
     if (f === 'leftover') return { infoType: '食用情境', biasType: '吃之前vs剩下多少' };
+    if (f === 'sweetness') return { infoType: null, biasType: '額外添加' };   // 飲料甜度
     if (f === 'plate') return { infoType: '份量或單位', biasType: '盤子大小' };
     if (f === 'dish-add') return { infoType: '隱藏食物', biasType: '食材' };
     if (f === 'ingredient-add') return { infoType: c.hidden ? '隱藏食物' : null, biasType: '食材' };
     if (f.startsWith('ingredient:') || f === 'ratio') return { infoType: '份量或單位', biasType: '份量' };
     if (f === 'oil' || f === 'salt' || f === 'sugar'){
       // a level the user described (很鹹 → 偏鹹) = 口味; an amount of oil / salt / sugar = 額外添加
+      if (c.kind === 'level') return { infoType: null, biasType: '口味' };
+      if (c.kind === 'extra') return { infoType: null, biasType: '額外添加' };
       return { infoType: null, biasType: LEVEL_WORDS.test(String(c.to || '')) && !/\d/.test(String(c.to || '')) ? '口味' : '額外添加' };
     }
     return { infoType: null, biasType: null };

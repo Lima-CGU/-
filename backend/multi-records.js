@@ -62,7 +62,9 @@ async function saveRecord(db, body, { aiModel = null } = {}){
   return db.runTransaction(async tx => {
     const old = await tx.get(ref);
     const prev = old.exists ? old.data() : null;
-    tx.set(ref, { ...record, receivedAt: now, firstReceivedAt: (prev && prev.firstReceivedAt) || now,
+    // a re-upload keeps the model stamped at the first upload
+    const model = (prev && prev.aiModel) || record.aiModel || null;
+    tx.set(ref, { ...record, aiModel: model, receivedAt: now, firstReceivedAt: (prev && prev.firstReceivedAt) || now,
       uploadCount: ((prev && prev.uploadCount) || 0) + 1 });
     return { id: record.id, uploadCount: ((prev && prev.uploadCount) || 0) + 1 };
   });
@@ -145,7 +147,7 @@ const extraOut = e => (e && typeof e === 'object' ? e.text || '' : e || '');
 const DISH_HEAD = [...BASE_HEAD, 'savedAt', 'mealEditSec', 'mealTotalSec', 'aidSwitchCount',
   'dishNo', 'origin', 'onPhoto', 'draftName', 'finalName', 'draftIngredients', 'finalIngredients',
   'draftAmount', 'finalAmount', 'finalAmountNumber', 'finalUnit', 'draftCooking', 'finalCooking',
-  'leftover', 'oil', 'salt', 'sugar', 'plate', 'ratio', 'notes', 'kcal',
+  'draftSweetness', 'finalSweetness', 'leftover', 'oil', 'salt', 'sugar', 'plate', 'ratio', 'notes', 'kcal',
   'aidsUsed', 'correctionCount', 'firstEditAt', 'lastEditAt', 'editSpanSec', 'dwellSec', 'overtime9'];
 function toDishCsv(list){
   const rows = [];
@@ -162,6 +164,7 @@ function toDishCsv(list){
         draftAmount: d.draft ? dr.amountText : (d.aiAmount != null ? `${d.aiAmount} ${d.aiUnit || ''}` : ''),
         finalAmount: d.amountText, finalAmountNumber: d.amount, finalUnit: d.unit,
         draftCooking: dr.cooking || '', finalCooking: d.cooking,
+        draftSweetness: dr.sweetness || '', finalSweetness: d.sweetness || '',
         leftover: d.leftoverText || '', oil: extraOut(d.oil), salt: extraOut(d.salt), sugar: extraOut(d.sugar),
         plate: d.plate || '', ratio: Array.isArray(d.ratio) ? `${(d.ratioParts || []).join(':')} = ${d.ratio.join(':')}` : '',
         notes: (d.notes || []).join('；'), kcal: numOr(d.kcal) != null ? d.kcal : d.nutrition && d.nutrition.kcal,
