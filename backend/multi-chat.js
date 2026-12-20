@@ -151,7 +151,9 @@ function parseRequest(b){
     .filter(h => h && (h.role === 'user' || h.role === 'assistant') && typeof h.content === 'string')
     .map(h => ({ role: h.role, content: h.content.slice(0, MAX_MESSAGE_CHARS) }));
   const askedCount = Number.isInteger(b.askedCount) && b.askedCount >= 0 ? b.askedCount : 0;
-  return { aid, message, dishes, history, askedCount };
+  // (12/20) the dish the participant selected on the photo / list (optional)
+  const selected = Number.isInteger(b.selected) && dishes.some(d => d.no === b.selected) ? b.selected : null;
+  return { aid, message, dishes, history, askedCount, selected };
 }
 const LEFT_TEXT = { none: '全吃完', some: '剩一些', half: '剩一半', lots: '剩很多' };
 function describe(d){
@@ -172,6 +174,7 @@ function buildMessages(req){
     { role: 'system', content: req.aid === 2 ? AID2_PROMPT : canAsk ? AID3_PROMPT : `${AID3_PROMPT}\n這一餐已經問過 ${MAX_QUESTIONS} 題，不能再問，question 一律 null。` },
     { role: 'system', content: SUGGEST_PROMPT },
     { role: 'system', content: `目前紀錄：\n${req.dishes.map(describe).join('\n') || '（沒有菜）'}` },
+    ...(req.selected != null ? [{ role: 'system', content: `使用者目前選定了第 ${req.selected} 道：${(req.dishes.find(d => d.no === req.selected) || {}).name}。使用者的話沒有指明是哪一道菜時，修改的對象就是這道（ops 的 no 用 ${req.selected}）；句子裡明確講了別道菜（菜名或編號）時，以句子為準。選定這道菜不代表使用者說了任何內容：沒說的欄位不要動、不要猜數字。` }] : []),
     ...req.history,
     { role: 'user', content: req.message }
   ];
@@ -204,7 +207,9 @@ function validate(parsed, req, foodNames = []){
   };
   for (const o of (Array.isArray(p.ops) ? p.ops : []).slice(0, MAX_OPS)){
     if (!o || typeof o !== 'object') continue;
-    const d = byNo.get(Number(o.no));
+    // no dish named in the op: the selected dish (not for a new dish)
+    const oNo = o.no == null || o.no === '' ? (o.op === 'addDish' ? null : req.selected) : Number(o.no);
+    const d = byNo.get(oNo);
     switch (o.op){
       case 'rename': {
         const name = str(o.name, 40);
@@ -286,7 +291,8 @@ function validate(parsed, req, foodNames = []){
   // composite ratio: only numbers the user said (composite-dishes.js), never the model's arithmetic
   let ratioAsk = null;
   const ratioTargets = req.dishes.filter(d => d.ingredients.length >= 2 && (d.ingredients.some(i => req.message.includes(i)) || req.message.includes(d.name)));
-  const comp = ratioTargets.length === 1 ? ratioTargets[0] : null;
+  const selDish = req.selected != null ? req.dishes.find(d => d.no === req.selected && d.ingredients.length >= 2) : null;
+  const comp = ratioTargets.length === 1 ? ratioTargets[0] : (!ratioTargets.length && selDish ? selDish : null);
   const parts = comp ? (composite.compositeFor(comp.name) || { parts: comp.ingredients }).parts : null;
   const parsedRatio = comp ? composite.parseRatio(req.message, parts) : null;
   const opsNoRatio = ops.filter(o => o.op !== 'ratio');

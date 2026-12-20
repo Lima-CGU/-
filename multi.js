@@ -80,7 +80,7 @@
   let meal = null;         // the running meal record-in-progress
   let dishes = [];
   let aid = null;          // 1 / 2 / 3 / null
-  let selectedNo = null;   // Aid 1 selected dish
+  let selectedNo = null;   // the selected dish (all three Aids; kept when switching Aid)
   let tab = null;          // Aid 1 active tag: 'amount' | 'ing:i' | 'cooking' | 'other' | 'extra:oil' …
   let chatBusy = false;    // an Aid 2 / 3 message is waiting for the AI
   let finishing = false;   // 完成 is saving
@@ -181,6 +181,13 @@
   const ingText = i => (i.amount == null ? i.name : `${i.name} ${fmtAmount(i.amount, i.unit)}`);
 
   /* ---------- corrections (one row per field change) ---------- */
+  // the dish selected when the correction was made; for Aid 2 / 3 the one selected when the message was SENT
+  let selOverride = null;
+  function curSel(){
+    if (selOverride) return selOverride;
+    const d = dishes.find(x => x.no === selectedNo);
+    return { no: d ? d.no : null, name: d ? d.name : null };
+  }
   function addCorrection(d, field, from, to, via, extra){
     if (from === to) return null;
     const at = nowIso();
@@ -198,7 +205,7 @@
     }
     const c = { seq: meal.corrections.length + 1, at, startAt: at, t: sec(meal.times.startedAt, at), aid, via,
       dishNo: d ? d.no : null, dishName: d ? d.name : null, dishDraftName: d && d.draft ? d.draft.name : null,
-      field, from, to, ...(extra || {}) };
+      field, from, to, selectedNo: curSel().no, selectedName: curSel().name, ...(extra || {}) };
     Object.assign(c, CAT.categorize(c));
     meal.corrections.push(c);
     meal.lastActionSeq = c.seq;
@@ -372,6 +379,7 @@
     stopVoice();
     stopDwell();
     setAid(next);
+    if (next === 1 && selectedNo != null) meal.dwellStart = { no: selectedNo, at: Date.now() };
     renderDraft();
   }
   function setAid(next){
@@ -389,11 +397,16 @@
     $('mTagCard').hidden = next !== 1 || selectedNo == null;
     $('mChatLog').hidden = !(next === 2 || next === 3);
     $('mChatFoot').hidden = !(next === 2 || next === 3);
-    $('mChatInput').placeholder = next === 2 ? '說出或打出食物與份量，例如：白飯只吃半碗' : '跟 AI 說哪裡要改';
-    if (next !== 1) selectedNo = null;
+    updateChatPlaceholder();
     renderSuggestions(next === 2 || next === 3 ? ((meal.suggestions || {})[next] || []) : []);
   }
 
+  // 選定菜之後，輸入框提示改成「說出或打出 ① 炒麵要怎麼改」
+  function updateChatPlaceholder(){
+    const d = selected();
+    $('mChatInput').placeholder = d ? `說出或打出 ${circled(d.no)} ${d.name}要怎麼改`
+      : aid === 2 ? '說出或打出食物與份量，例如：白飯只吃半碗' : '跟 AI 說哪裡要改';
+  }
   function renderDraft(){
     const ov = $('mOverlay');
     ov.innerHTML = '';
@@ -405,20 +418,22 @@
       m.style.top = `${d.y}%`;
       m.setAttribute('aria-label', `${d.no} ${d.name}`);
       m.innerHTML = `${numHtml(d)}<span class="label">${esc(d.name)}</span>`;
-      m.addEventListener('click', () => onMarker(d));
+      m.addEventListener('click', () => onMarker(d, 'photo'));
       ov.appendChild(m);
     });
     const extra = dishes.filter(d => !d.onPhoto || d.x == null);
     $('mExtraDishes').hidden = aid !== 1 || !extra.length;
     $('mExtraDishes').innerHTML = extra.map(d => `<button type="button" class="tag tag-extra${d.no === selectedNo ? ' is-on' : ''}" data-no="${d.no}">${numHtml(d)} ${esc(d.name)}${modTag(d)}</button>`).join('');
-    $('mExtraDishes').querySelectorAll('[data-no]').forEach(b => b.addEventListener('click', () => onMarker(dishes.find(x => x.no === Number(b.dataset.no)))));
+    $('mExtraDishes').querySelectorAll('[data-no]').forEach(b => b.addEventListener('click', () => onMarker(dishes.find(x => x.no === Number(b.dataset.no)), 'list')));
     const list = $('mDishList');
     list.hidden = aid === 1;
-    list.innerHTML = dishes.map(d => `<li class="dish-row${d.no === selectedNo ? ' is-on' : ''}">
+    list.innerHTML = dishes.map(d => `<li class="dish-row${d.no === selectedNo ? ' is-on' : ''}" data-no="${d.no}">
       ${numHtml(d)}
       <span class="name">${esc(d.name)}${d.onPhoto ? '' : ' <small>（補充）</small>'}${modTag(d)}
         <small class="ings">${esc(d.ingredients.map(ingText).join('、'))}${d.cooking ? `・${esc(d.cooking)}` : ''}${d.sweetness ? `・${esc(d.sweetness)}` : ''}${d.leftover ? `・${esc(leftoverLabel(d.leftover))}` : ''}${EXTRAS.map(e => extraText(d.extras[e.key]) ? `・${e.label} ${esc(extraText(d.extras[e.key]))}` : '').join('')}${d.plate ? `・盤子${esc(d.plate)}` : ''}</small></span>
       <span class="amount-tag">${esc(amountText(d))}</span>${kcalHtml(d)}</li>`).join('');
+    list.querySelectorAll('.dish-row').forEach(li => li.addEventListener('click', () => { const x = dishes.find(y => y.no === Number(li.dataset.no)); if (x) onMarker(x, 'list'); }));
+    updateChatPlaceholder();
     if (aid === 1) renderTagCard();
   }
   function renderAll(){
@@ -427,9 +442,9 @@
   }
 
   /* ---------- Aid 1: tag card ---------- */
-  function onMarker(d){
-    if (aid !== 1){
-      if (!aid) toast('請先按「修改」，選擇修改的方式');
+  function onMarker(d, how){
+    if (!aid){
+      toast('請先按「修改」，選擇修改的方式');
       return;
     }
     stopDwell();
@@ -437,10 +452,13 @@
     selectedNo = d.no === selectedNo ? null : d.no;
     tab = null;
     logEvent('dish_selected', { no: d.no, selected: selectedNo != null });
-    if (selectedNo != null) meal.dwellStart = { no: d.no, at: Date.now() };
-    $('mTagCard').hidden = selectedNo == null;
+    // (12/20) every selection, in any Aid: which dish, its name, how, when (event time + aid)
+    logEvent('select_dish', { no: d.no, name: d.name, selected: selectedNo != null, via: how || 'photo' });
+    if (aid === 1 && selectedNo != null) meal.dwellStart = { no: d.no, at: Date.now() };
+    $('mTagCard').hidden = aid !== 1 || selectedNo == null;
     renderDraft();
-    if (selectedNo != null) requestAnimationFrame(() => $('mTagCard').scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+    if (aid === 1 && selectedNo != null) requestAnimationFrame(() => $('mTagCard').scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+    if (aid !== 1) input.focus({ preventScroll: true });
   }
   function stopDwell(){
     const s = meal && meal.dwellStart;
@@ -725,9 +743,9 @@
   async function askAI(sentAid, text){
     const history = meal.messages.filter(m => m.aid === sentAid && !m.failed).slice(-13, -1).map(m => ({ role: m.role === 'ai' ? 'assistant' : 'user', content: m.text }));
     let { res, data } = await postJson(`${BACKEND_URL}/api/multi/chat`, {
-      aid: sentAid, dishes: dishes.map(chatDish), history, message: text, askedCount: meal.askedCount || 0 });
+      aid: sentAid, dishes: dishes.map(chatDish), history, message: text, askedCount: meal.askedCount || 0, selected: selectedNo });
     if (res.status === 404){
-      ({ res, data } = await postJson(`${BACKEND_URL}/api/chat`, { group: 'C', dishes: dishes.map(legacyDish), selected: null, history, message: text }));
+      ({ res, data } = await postJson(`${BACKEND_URL}/api/chat`, { group: 'C', dishes: dishes.map(legacyDish), selected: selectedNo != null ? { type: 'dish', no: selectedNo } : null, history, message: text }));
       if (!res.ok || !data || typeof data.reply !== 'string') throw new Error('chat failed');
       return { ...legacyToOps(data, text), endpoint: 'legacy' };
     }
@@ -748,10 +766,11 @@
     voiceRaw = null;
     dropPending('new-message');
     const sentAid = aid;
+    const selAtSend = (() => { const d = dishes.find(x => x.no === selectedNo); return { no: d ? d.no : null, name: d ? d.name : null }; })();
     const userMsg = { role: 'user', aid: sentAid, text, ...(raw !== text ? { textRaw: raw } : {}), ...(heard ? { voiceTranscript: heard } : {}), via, at: nowIso() };
     meal.messages.push(userMsg);
     const bubble = addMessage('user', text, { tag: AIDS[sentAid] });
-    logEvent('message_submitted', { via, length: text.length });
+    logEvent('message_submitted', { via, length: text.length, ...(selectedNo != null ? { selectedNo } : {}) });
     renderSuggestions([]);
 
     chatBusy = true; setBusy();
@@ -766,12 +785,12 @@
       const ops = data.offTopic ? [] : data.ops;
       const asked = sentAid === 3 && !!data.question;
       if (asked) meal.askedCount = (meal.askedCount || 0) + 1;
-      const aiMsg = { role: 'ai', aid: sentAid, text: '', at: nowIso(), latencyMs: Math.round(performance.now() - t0), endpoint: data.endpoint,
+      const aiMsg = { role: 'ai', aid: sentAid, text: '', at: nowIso(), latencyMs: Math.round(performance.now() - t0), endpoint: data.endpoint, selAtSend,
         isClarification: asked, question: asked ? data.question : null, offTopic: !!data.offTopic, proposed: ops, dropped: data.dropped || [] };
       meal.messages.push(aiMsg);
       if (sentAid === 2){
         // Aid 2: fills in at once, never asks back
-        const changes = applyOps(ops, via, { aid: 2, text });
+        const changes = applyOps(ops, via, { aid: 2, text, sel: selAtSend });
         aiMsg.text = changes.length ? `已填入：${changes.map(c => c.summary).join('；')}`
           : data.offTopic ? data.reply
           : ops.length ? '紀錄裡已經是這樣了，沒有更改。'
@@ -836,7 +855,7 @@
       aiMsg.decision = ok ? 'confirmed' : 'declined';
       aiMsg.decidedAt = nowIso();
       const prev = aid; aid = 3;
-      try { if (ok) aiMsg.applied = applyOps(ops, via, { aid: 3, text, confirmed: true }).map(c => c.seq); } finally { aid = prev; }
+      try { if (ok) aiMsg.applied = applyOps(ops, via, { aid: 3, text, confirmed: true, sel: aiMsg.selAtSend }).map(c => c.seq); } finally { aid = prev; }
       logEvent('ai_proposal_' + aiMsg.decision, { ops: ops.length });
     }));
     requestAnimationFrame(() => box.scrollIntoView({ block: 'end' }));
@@ -850,9 +869,10 @@
   }
 
   /** Applies validated ops; every field change = one correction row. */
-  function applyOps(ops, via, { aid: opAid, text = '', confirmed = false } = {}){
+  function applyOps(ops, via, { aid: opAid, text = '', confirmed = false, sel = null } = {}){
     const out = [];
     const prevAid = aid; aid = opAid;
+    selOverride = sel;
     const hiddenWords = /裡|包|夾|下面|底下|下方|藏|看不到|沒拍到/.test(text);
     const extra = { ...(confirmed ? { confirmed: true } : {}) };
     const note = (c, d, o) => { if (c){ out.push({ seq: c.seq, summary: opSummary(o) }); if (d) touched.add(d); } };
@@ -908,7 +928,7 @@
           default: break;
         }
       }
-    } finally { aid = prevAid; }
+    } finally { aid = prevAid; selOverride = null; }
     meal.lastActionSeq = null;
     touched.forEach(d => updateNutrition(d));
     renderAll();
@@ -959,7 +979,8 @@
       const f = u.fields || {};
       if (f.cookingMethod && byNo(u.no)){ const c = COOKING_FROM_API[f.cookingMethod] || f.cookingMethod; if (COOKING.includes(c) && (text.includes(c) || text.includes(f.cookingMethod))) ops.push({ op: 'cooking', no: u.no, cooking: c }); }
     }
-    const focus = named.length === 1 ? named[0] : null;
+    // nothing named in the sentence → the dish the participant selected (a dish named in the sentence wins)
+    const focus = named.length === 1 ? named[0] : (!named.length && selectedNo != null ? byNo(selectedNo) || null : null);
     if (focus){
       const left = leftoverIn(text);
       const frac = left ? null : fractionIn(text);

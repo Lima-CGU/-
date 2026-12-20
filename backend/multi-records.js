@@ -179,7 +179,7 @@ function toDishCsv(list){
 
 // (b) one row per correction — the 修正紀錄表
 const CORR_HEAD = [...BASE_HEAD, 'seq', 'startAt', 'at', 'secFromStart', 'aid', 'aidName', 'via', 'dishNo', 'dishDraftName', 'dishName',
-  'field', 'from', 'to', 'infoType', 'biasType', 'hidden', 'confirmed', 'taps', 'netZero', 'renameMoreUsed'];
+  'field', 'from', 'to', 'infoType', 'biasType', 'hidden', 'confirmed', 'taps', 'netZero', 'renameMoreUsed', 'selectedDishNo', 'selectedDishName'];
 function toCorrectionsCsv(list){
   const rows = [];
   for (const r of list){
@@ -189,7 +189,8 @@ function toCorrectionsCsv(list){
         aid: c.aid, aidName: AID_LABEL[c.aid] || (c.method ? `舊版:${c.method}` : ''), via: c.via || c.method,
         dishNo: c.dishNo, dishDraftName: c.dishDraftName || '', dishName: c.dishName, field: c.field, from: c.from, to: c.to,
         infoType: cat.infoType || '', biasType: cat.biasType || '', hidden: c.hidden ? 1 : 0, confirmed: c.confirmed ? 1 : 0,
-        taps: c.taps || 1, netZero: c.netZero ? 1 : 0, renameMoreUsed: c.field === 'name' && c.aid === 1 ? (c.moreUsed ? 1 : 0) : '' });
+        taps: c.taps || 1, netZero: c.netZero ? 1 : 0, renameMoreUsed: c.field === 'name' && c.aid === 1 ? (c.moreUsed ? 1 : 0) : '',
+        selectedDishNo: c.selectedNo != null ? c.selectedNo : '', selectedDishName: c.selectedName || '' });
     }
   }
   return toCsv(CORR_HEAD, rows);
