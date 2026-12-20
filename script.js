@@ -5618,7 +5618,21 @@
     const aid = nextAttemptId();
     logFoodPrep(food, typed, 'scenario', { attemptId: aid, source: voiceUsed ? 'voice' : 'typed' });
     const items = [];
+    // (12/20) question 1: a food already added under THIS dish (same name after
+    // the homophone fix; case / spaces / full-width ignored) is not added again.
+    // Other dishes may hold the same food. Skipped silently: no message, input
+    // cleared, still ONE answer / ONE attempt; only a system event is added.
+    const sameFood = s => String(s || '').normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+    const seenUnder = new Set(under ? extraDets().filter(d => d.underDishId === under.id).map(d => sameFood(d.name)) : []);
     pieces.forEach(f => {
+      if (under){
+        const key = sameFood(FIELD_DEFAULTS.parseGrams(f.name).name.slice(0, 30));
+        if (key && seenUnder.has(key)){
+          logEvent('food_duplicate_skipped', { actor: 'system', attemptId: aid, detail: { name: FIELD_DEFAULTS.parseGrams(f.name).name.slice(0, 30), underDish: dishNoOf(under), scenarioNo: no } });
+          return;
+        }
+        if (key) seenUnder.add(key);
+      }
       const { det, name, grams } = addReportExtraFood(f.name, { source: 'scenario', scenarioNo: no, typed, attemptId: aid, foodWordsFixed: food.changed, splitCount: pieces.length, cooking: f.cooking, underDet: under });
       const extraInfo = { ...(under ? { underDish: det.underDish, underDishId: det.underDishId, underDishName: det.underDishName } : {}), ...(name !== typed ? { text: typed } : {}), ...(food.changed ? { foodWordFixes: food.fixes } : {}), ...(Number.isInteger(grams) ? { portionGrams: grams } : {}) };
       st.added.push({ no, name, dishId: det.id, ...extraInfo });
@@ -5636,7 +5650,7 @@
     reportScenarioInput.value = '';
     if (no === 1){
       // stays on question 1: tap another dish to add more, or 「沒有了，下一步」
-      setScenarioMsg(`已補上：${items.map(x => x.name).join('、')}`);
+      setScenarioMsg(items.length ? `已補上：${items.map(x => x.name).join('、')}` : '');
       scenarioUnderDet = null;
       reportScenarioInputRow.hidden = true;
       showReportScenario(true);
