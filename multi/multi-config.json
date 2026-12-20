@@ -1,30 +1,54 @@
 {
-  "demo": true,
-  "note": "示範設定：插圖與情境卡都是示範內容。正式照片與標準答案放在 multi-private/（不進 repo），見 README「多模態版」。",
-  "photos": [
+  "draftVersion": "draft-1217-v1",
+  "note": "多模態版固定 AI 草稿（12/17 範本，暫定，故意有錯；研究人員可改）。每位受試者依 meals 的順序記錄。x / y = 標記在照片上的位置（照片寬、高的 %）。標準答案不放這裡。",
+  "meals": [
     {
-      "id": "demo-1",
-      "image": "multi/demo-1.svg",
-      "title": "餐點 1",
-      "card": ["白飯大約吃了一半", "荷包蛋底下還墊了一片火腿", "青菜炒得有點鹹"]
+      "id": "practice",
+      "kind": "practice",
+      "label": "練習餐",
+      "image": "multi/meal3.jpg",
+      "dishes": [
+        { "name": "炒麵", "foodType": "staple", "x": 25, "y": 77, "amount": 1, "unit": "盤", "cooking": "炒", "ingredients": ["麵"] },
+        { "name": "煎鯖魚", "foodType": "protein", "x": 52, "y": 79, "amount": 1, "unit": "片", "cooking": "煎", "ingredients": ["鯖魚"] },
+        { "name": "番茄炒蛋", "foodType": "protein", "x": 80, "y": 76, "amount": 1, "unit": "份", "cooking": "炒", "ingredients": ["番茄", "蛋"] },
+        { "name": "苦瓜鹹蛋", "foodType": "vegetable", "x": 80, "y": 25, "amount": 1, "unit": "份", "cooking": "炒", "ingredients": ["苦瓜", "鹹蛋"] },
+        { "name": "豆干甜椒紅蘿蔔", "foodType": "vegetable", "x": 46, "y": 25, "amount": 1, "unit": "盤", "cooking": "炒", "ingredients": ["豆干", "甜椒", "紅蘿蔔"] },
+        { "name": "豆漿", "foodType": "beverage", "category": "beverage", "x": 17, "y": 17, "amount": 1, "unit": "杯", "cooking": null, "ingredients": ["豆漿"] }
+      ]
     },
     {
-      "id": "demo-2",
-      "image": "multi/demo-2.svg",
-      "title": "餐點 2",
-      "card": ["麵全部吃完", "麵底下還有一些高麗菜", "滷肉剩下兩塊沒吃"]
+      "id": "A",
+      "kind": "A",
+      "label": "第 1 餐",
+      "image": "multi/meal1.jpg",
+      "dishes": [
+        { "name": "白飯", "foodType": "staple", "x": 30, "y": 77, "amount": 1.5, "unit": "碗", "cooking": "蒸", "ingredients": ["白飯"] },
+        { "name": "炸雞腿", "foodType": "protein", "x": 53, "y": 75, "amount": 1, "unit": "隻", "cooking": "炸", "ingredients": ["雞腿"] },
+        { "name": "炒花椰菜", "foodType": "vegetable", "x": 79, "y": 76, "amount": 1, "unit": "份", "cooking": "炒", "ingredients": ["花椰菜"] },
+        { "name": "炒豆腐四季豆", "foodType": "vegetable", "x": 79, "y": 25, "amount": 2, "unit": "份", "cooking": "炒", "ingredients": ["豆腐", "四季豆"] },
+        { "name": "高麗菜培根黑木耳", "foodType": "vegetable", "x": 47, "y": 25, "amount": 1, "unit": "盤", "cooking": "煮", "ingredients": ["高麗菜", "培根", "黑木耳"] },
+        { "name": "綠茶", "foodType": "beverage", "category": "beverage", "x": 17, "y": 17, "amount": 1, "unit": "杯", "cooking": null, "ingredients": ["綠茶"] }
+      ]
     },
     {
-      "id": "demo-3",
-      "image": "multi/demo-3.svg",
-      "title": "餐點 3",
-      "card": ["炒飯吃了三分之一碗", "湯只喝了幾口", "炒飯有加醬油"]
-    },
-    {
-      "id": "demo-4",
-      "image": "multi/demo-4.svg",
-      "title": "餐點 4",
-      "card": ["便當全部吃完", "排骨是炸的", "玉米只吃了一塊"]
+      "id": "B",
+      "kind": "B",
+      "label": "第 2 餐",
+      "image": "multi/meal2.jpg",
+      "dishes": [
+        { "name": "饅頭", "foodType": "staple", "x": 25, "y": 75, "amount": 1, "unit": "個", "cooking": "蒸", "ingredients": ["饅頭"] },
+        { "name": "炸豬排", "foodType": "protein", "x": 49, "y": 75, "amount": 0.5, "unit": "片", "cooking": "炸", "ingredients": ["豬排"] },
+        { "name": "炒高麗菜", "foodType": "vegetable", "x": 78, "y": 71, "amount": 1, "unit": "份", "cooking": "炒", "ingredients": ["高麗菜"] },
+        { "name": "杏鮑菇甜椒花椰菜", "foodType": "vegetable", "x": 46, "y": 24, "amount": 1, "unit": "盤", "cooking": "蒸", "ingredients": ["杏鮑菇", "甜椒", "花椰菜"] },
+        { "name": "豆干牛肉", "foodType": "protein", "x": 78, "y": 25, "amount": 2, "unit": "份", "cooking": "炒", "ingredients": ["豆干", "牛肉"] },
+        { "name": "紅茶", "foodType": "beverage", "category": "beverage", "x": 16, "y": 17, "amount": 1, "unit": "杯", "cooking": null, "ingredients": ["紅茶"] }
+      ]
     }
-  ]
+  ],
+  "nameChoices": {
+    "staple": ["白飯", "糙米飯", "炒飯", "炒麵", "湯麵", "饅頭", "花捲", "吐司", "地瓜"],
+    "protein": ["炸雞腿", "滷雞腿", "烤雞腿", "炸豬排", "滷豬排", "煎豬排", "煎鯖魚", "烤鯖魚", "番茄炒蛋", "滷蛋", "荷包蛋", "豆干牛肉", "豆干肉絲", "炒牛肉"],
+    "vegetable": ["炒高麗菜", "炒花椰菜", "炒綠豆芽", "綠豆芽炒紅蘿蔔", "炒豆芽菜", "炒豆腐四季豆", "高麗菜培根黑木耳", "杏鮑菇甜椒花椰菜", "苦瓜鹹蛋", "豆干甜椒紅蘿蔔", "炒三色豆", "燙青菜"],
+    "beverage": ["綠茶", "紅茶", "烏龍茶", "奶茶", "豆漿", "米漿", "牛奶", "白開水"]
+  }
 }
