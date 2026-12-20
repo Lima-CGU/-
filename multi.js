@@ -311,6 +311,11 @@
     show('overview');
   }
   function renderOverview(){
+    const oi = $('mOverviewImg');
+    if (mealCfg && mealCfg.image && oi.getAttribute('src') !== mealCfg.image) oi.src = mealCfg.image;
+    const oo = $('mOverviewOverlay');
+    oo.innerHTML = dishes.filter(d => d.onPhoto && d.x != null)
+      .map(d => `<span class="marker marker-static" style="left:${d.x}%;top:${d.y}%"><span class="num">${d.no}</span></span>`).join('');
     $('mOverviewTotal').innerHTML = totalHtml();
     $('mOverviewList').innerHTML = dishes.map(d => {
       const ex = EXTRAS.map(e => extraText(d.extras[e.key]) ? `${e.label} ${extraText(d.extras[e.key])}` : '').filter(Boolean).join('、');

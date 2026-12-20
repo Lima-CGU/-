@@ -222,3 +222,8 @@ button{ font: inherit; color: inherit; }
 }
 .tc-title{ flex: 1; min-width: 0; }
 .tc-name .kcal{ font-size: 15px; }
+
+/* 總覽頁照片（H 畫面）：編號標記僅供對照，不可點 */
+.ov-photo{ margin-bottom: 8px; }
+.ov-photo .photo img{ max-height: 28vh; }
+.marker-static{ pointer-events: none; cursor: default; }
