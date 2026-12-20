@@ -904,7 +904,9 @@ app.post('/api/multi/chat', async (req, res) => {
 function multiFilters(q){
   return {
     pid: typeof q.pid === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(q.pid) ? q.pid : null,
-    mealId: typeof q.meal === 'string' && /^[A-Za-z0-9_-]{1,20}$/.test(q.meal) ? q.meal : null
+    mealId: typeof q.meal === 'string' && /^[A-Za-z0-9_-]{1,20}$/.test(q.meal) ? q.meal : null,
+    hideTest: q.hideTest === '1',
+    hidePractice: q.hidePractice === '1'
   };
 }
 app.get('/api/admin/multi/records', async (req, res) => {

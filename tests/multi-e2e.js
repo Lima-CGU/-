@@ -233,6 +233,64 @@ const PER_UNIT = { 白飯: 200, 炸雞腿: 300, 滷蛋: 70 };
   await page.reload();
   await page.click('#mStartBtn');
   await page.waitForSelector('[data-screen="end"]:not([hidden])');
+  // ---------- admin: the uploads go through the real multi-records.js (fake in-memory Firestore) ----------
+  const mr = require('../backend/multi-records');
+  const store = new Map();
+  const fakeDb = {
+    collection: () => {
+      const q = { filters: [], where(f, op, v){ this.filters.push([f, v]); return this; },
+        async get(){ return { docs: [...store.values()].filter(d => this.filters.every(([f, v]) => d[f] === v)).map(d => ({ data: () => d })) }; },
+        doc: id => ({ id, async get(){ return { exists: store.has(id), data: () => store.get(id) }; } }) };
+      return q;
+    },
+    runTransaction: async fn => fn({ get: async ref => ({ exists: store.has(ref.id), data: () => store.get(ref.id) }), set: (ref, v) => store.set(ref.id, v) })
+  };
+  for (const r of uploads) await mr.saveRecord(fakeDb, { record: JSON.parse(JSON.stringify(r)) }, { aiModel: 'gpt-test-model' });
+  // a participant's record next to the test ones
+  const real = JSON.parse(JSON.stringify(uploads[1])); real.id = 'mm-real-0001'; real.pid = 'P001';
+  await mr.saveRecord(fakeDb, { record: real }, { aiModel: 'gpt-test-model' });
+  const all = await mr.loadRecords(fakeDb, {});
+  assert.strictEqual(all.length, 4);
+  assert.deepStrictEqual((await mr.loadRecords(fakeDb, { hideTest: true, hidePractice: true })).map(r => r.pid), ['P001'], 'TEST / DEVTEST and 練習 hidden');
+  assert.ok(all.every(r => r.aiModel === 'gpt-test-model'));
+  const dishCsv = mr.toDishCsv(all), corrCsv = mr.toCorrectionsCsv(all);
+  const head = csv => csv.replace(/^\ufeff/, '').split('\r\n')[0].split(',');
+  for (const col of ['pid', 'mealKind', 'draftName', 'finalName', 'aidsUsed', 'firstEditAt', 'lastEditAt', 'overtime9', 'aiModel', 'appVersion']) assert.ok(head(dishCsv).includes(col), 'dish csv ' + col);
+  for (const col of ['pid', 'mealKind', 'dishName', 'field', 'from', 'to', 'aid', 'infoType', 'biasType', 'at', 'aiModel', 'appVersion']) assert.ok(head(corrCsv).includes(col), 'corr csv ' + col);
+  assert.match(corrCsv, /隱藏食物/); assert.match(dishCsv, /練習/);
+  const admin = await browser.newPage({ viewport: { width: 1200, height: 1000 }, deviceScaleFactor: 1 });
+  admin.on('pageerror', e => errors.push('admin pageerror: ' + e.message));
+  await admin.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    const json = body => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    if (url.pathname === '/api/admin/check') return json({ ok: true });
+    const f = { pid: url.searchParams.get('pid'), hideTest: url.searchParams.get('hideTest') === '1', hidePractice: url.searchParams.get('hidePractice') === '1' };
+    if (url.pathname.startsWith('/api/admin/multi/records/')) return json({ record: store.get(decodeURIComponent(url.pathname.split('/').pop())) });
+    if (url.pathname === '/api/admin/multi/records'){ const list = await mr.loadRecords(fakeDb, f); return json({ count: list.length, records: list.map(mr.summarize) }); }
+    if (url.pathname === '/api/admin/multi/export') return route.fulfill({ status: 200, contentType: 'text/csv', body: mr.toCorrectionsCsv(await mr.loadRecords(fakeDb, f)) });
+    return route.continue();
+  });
+  await admin.goto(`${BASE}/admin-multi.html`);
+  await admin.fill('#tokenInput', 'mock-token-for-test-only');
+  await admin.click('#loginForm button[type=submit]');
+  await admin.waitForSelector('.mm-row');
+  assert.strictEqual(await admin.locator('.mm-row').count(), 1, 'only P001 by default');
+  await admin.uncheck('#fHideTest');
+  await admin.waitForFunction(() => document.querySelectorAll('.mm-row').length === 3);
+  await admin.uncheck('#fHidePractice');
+  await admin.waitForFunction(() => document.querySelectorAll('.mm-row').length === 4);
+  // the list row and its 修正紀錄表 show the same pid
+  for (let i = 0; i < 4; i++){
+    const rowPid = await admin.locator('.mm-row').nth(i).locator('td').nth(1).textContent();
+    await admin.locator('.mm-row').nth(i).click();
+    await admin.waitForFunction(p => document.querySelector('#detail .mm-meta') && document.querySelector('#detail .mm-meta').textContent.includes('受試者 ' + p), rowPid);
+  }
+  await admin.locator('.mm-row').filter({ hasText: 'DEVTEST' }).nth(1).click();
+  await admin.waitForSelector('#detail h3');
+  const det = await admin.textContent('#detail');
+  assert.match(det, /gpt-test-model/); assert.match(det, /隱藏食物/); assert.match(det, /對話/); assert.match(det, /點選/);
+  await admin.screenshot({ path: path.join(OUT, '12-admin.png'), fullPage: true });
+
   // the 404 of /api/multi/chat in the fallback step is expected (browser log only)
   assert.deepStrictEqual(errors.filter(e => !/status of 404/.test(e)), []);
   console.log(`multi e2e OK — ${uploads.length} meals, ${c.length} corrections in meal A, screenshots in ${OUT}`);

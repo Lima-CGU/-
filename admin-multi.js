@@ -4,7 +4,6 @@
   'use strict';
   const BACKEND_URL = 'https://xianghu-backend.onrender.com';
   const TOKEN_KEY = 'pictameal:adminToken';
-  const TEST_PIDS = ['TEST', 'DEVTEST'];
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const num = v => (typeof v === 'number' && Number.isFinite(v) ? String(v) : '—');
@@ -22,7 +21,8 @@
     throw Object.assign(new Error(msg || `伺服器錯誤（${res.status}）`), { status: res.status });
   }
   const pidQuery = () => { const p = $('fPid').value.trim(); return /^[A-Za-z0-9_-]{1,40}$/.test(p) ? `pid=${encodeURIComponent(p)}` : ''; };
-
+  // the same filters for the list and every download
+  const filterQuery = () => [pidQuery(), $('fHideTest').checked ? 'hideTest=1' : '', $('fHidePractice').checked ? 'hidePractice=1' : ''].filter(Boolean).join('&');
   /* login */
   $('loginForm').addEventListener('submit', async e => {
     e.preventDefault();
@@ -39,11 +39,12 @@
   /* list */
   let rows = [];
   $('filterForm').addEventListener('submit', e => { e.preventDefault(); loadList(); });
+  ['fHideTest', 'fHidePractice'].forEach(id => $(id).addEventListener('change', loadList));
   async function loadList(){
     $('listMsg').textContent = '讀取中…';
     try {
-      const data = await (await api(`/api/admin/multi/records?${pidQuery()}`)).json();
-      rows = data.records.filter(r => !($('fHideTest').checked && TEST_PIDS.includes(r.pid)));
+      const data = await (await api(`/api/admin/multi/records?${filterQuery()}`)).json();
+      rows = data.records;
       $('listMsg').textContent = `共 ${rows.length} 筆`;
       renderList();
     } catch (err){
@@ -52,65 +53,78 @@
     }
   }
   const time = iso => iso ? new Date(iso).toLocaleString('zh-TW', { hour12: false }) : '—';
+  const AID = { 1: '點選', 2: '語音打字', 3: '對話' };
+  const aidsText = list => (list || []).map(a => AID[a] || a).join('、') || '—';
   function renderList(){
-    $('listTable').innerHTML = `<thead><tr><th>存檔時間</th><th>受試者</th><th>照片</th><th>菜數</th><th>修正次數</th><th>追問</th><th>推測欄位</th><th>總時間(秒)</th><th>看情境卡(秒)</th><th>總熱量</th></tr></thead><tbody>${
-      rows.map((r, i) => `<tr class="mm-row" data-i="${i}"><td>${esc(time(r.savedAt))}</td><td>${esc(r.pid)}</td><td>${esc(r.photoId)}${r.demo ? '（示範）' : ''}</td><td>${num(r.dishCount)}</td>
-        <td>${num(r.correctionCount)}</td><td>${num(r.followupCount)}</td><td>${num(r.inferredFieldCount)}</td><td>${num(r.totalSec)}</td><td>${num(r.cardViewSec)}</td><td>${typeof r.totalKcal === 'number' ? Math.round(r.totalKcal) : '—'}</td></tr>`).join('')}</tbody>`;
+    $('listTable').innerHTML = `<thead><tr><th>存檔時間</th><th>受試者</th><th>餐別</th><th>菜數</th><th>修正次數</th><th>用過的 Aid</th><th>Aid 切換</th><th>進入修改→完成(秒)</th><th>逾時菜數</th><th>AI 模型</th><th>版本</th></tr></thead><tbody>${
+      rows.map((r, i) => `<tr class="mm-row" data-i="${i}"><td>${esc(time(r.savedAt))}</td><td>${esc(r.pid)}</td>
+        <td>${esc(r.mealLabel)}${r.practice ? '（練習）' : ''}</td><td>${num(r.dishCount)}</td><td>${num(r.correctionCount)}</td>
+        <td>${esc(aidsText(r.aidsUsed))}</td><td>${num(r.aidSwitchCount)}</td><td>${num(r.editSec)}</td>
+        <td>${r.overtimeDishes ? `<span class="mm-tag t-over">#9 ${num(r.overtimeDishes)}</span>` : '0'}</td>
+        <td>${esc(r.aiModel || '—')}</td><td>${esc(r.appVersion || '')}</td></tr>`).join('') || '<tr><td colspan="11">沒有資料</td></tr>'}</tbody>`;
     $('listTable').querySelectorAll('.mm-row').forEach(tr => tr.addEventListener('click', () => {
       $('listTable').querySelectorAll('.mm-row').forEach(x => x.classList.toggle('is-on', x === tr));
       openDetail(rows[Number(tr.dataset.i)].id);
     }));
   }
 
-  /* one meal: 修正紀錄表 */
-  const FIELD_LABEL = { amount: '份量 amount', unit: '單位 unit', name: '名稱 name', taste: '口味 taste', cooking: '做法 cooking', add: '新增 add', delete: '刪除 delete', note: '備註 note' };
-  const METHOD_LABEL = { button: '按鈕 button', typing: '打字 typing', voice: '語音 voice' };
-  const PHASE_LABEL = { draft: '草稿修正', followup: 'AI 追問', saved: '存檔後' };
-  const srcTag = s => s === 'user_edited' ? '<span class="mm-tag t-edit">user_edited</span>' : s === 'user_confirmed' ? '<span class="mm-tag t-ok">user_confirmed</span>'
-    : s === 'ai_inferred' ? '<span class="mm-tag t-ai">ai_inferred</span>' : esc(s || '—');
+  /* one meal: 修正紀錄表 (every row from the same record as the list row) */
+  const FIELD_LABEL = { name: '菜名', amount: '份量', cooking: '烹調', leftover: '剩多少', oil: '油', salt: '鹽', sugar: '糖', plate: '盤子大小',
+    ratio: '比例', 'dish-add': '新增菜', 'ingredient-add': '新增食材', note: '備註', unit: '單位', taste: '口味', add: '新增' };
+  const fieldLabel = f => FIELD_LABEL[f] || (String(f).startsWith('ingredient:') ? `食材份量：${String(f).slice(11)}` : f);
+  const VIA = { tap: '點選', voice: '語音', typed: '打字', suggestion: '選項按鈕', button: '按鈕', typing: '打字' };
+  let detailToken = 0;
   async function openDetail(id){
     const box = $('detail');
+    const token = ++detailToken;          // a slower earlier answer never overwrites a later click
     box.hidden = false;
     box.innerHTML = '讀取中…';
     try {
       const { record: r } = await (await api(`/api/admin/multi/records/${encodeURIComponent(id)}`)).json();
+      if (token !== detailToken) return;
       const t = r.times || {};
-      const start = t.startedAt ? Date.parse(t.startedAt) : null;
       const clock = iso => { const d = new Date(iso); return isNaN(d) ? '—' : d.toLocaleTimeString('zh-TW', { hour12: false }); };
+      const secs = (a, b) => (a && b ? Math.round((Date.parse(b) - Date.parse(a)) / 100) / 10 : null);
+      const kind = { practice: '練習餐', A: 'Meal A', B: 'Meal B' }[r.mealKind] || '舊版紀錄';
       box.innerHTML = `
         <h2>修正紀錄表</h2>
-        <div class="mm-meta"><span>受試者 <b>${esc(r.pid)}</b></span><span>照片 <b>${esc(r.photo && r.photo.id)}</b>${r.demo ? '（示範）' : ''}</span>
-          <span>開始 → 存檔 <b>${num(t.totalSec)} 秒</b></span><span>看情境卡 <b>${num(t.cardViewSec)} 秒</b>（再打開 ${num(t.cardReopenCount || 0)} 次，${num(t.cardReopenSec || 0)} 秒）</span>
-          <span>修正 <b>${num(r.correctionCount)}</b> 次</span><span>AI 追問 <b>${num(r.followupCount)}</b> 題</span></div>
-        <div class="mm-scroll"><table class="mm-table"><thead><tr><th>時間</th><th>開始後(秒)</th><th>階段</th><th>食物</th><th>欄位</th><th>原值 → 新值</th><th>方式</th><th>來源</th><th>語音原始轉錄</th></tr></thead><tbody>
-        ${(r.corrections || []).map(c => `<tr><td>${clock(c.at)}</td><td>${num(c.t)}</td><td>${esc(PHASE_LABEL[c.phase] || c.phase)}</td>
-          <td>${c.dishNo == null ? '' : num(c.dishNo)} ${esc(c.dishName)}</td><td>${esc(FIELD_LABEL[c.field] || c.field)}</td>
-          <td>${c.kind === 'confirm' ? `${esc(c.to)}（確認，沒有改）` : `${esc(c.from || '（無）')}<span class="mm-arrow">→</span>${esc(c.to)}`}</td>
-          <td>${esc(METHOD_LABEL[c.method] || c.method)}</td><td>${srcTag(c.source)}</td><td>${esc(c.voiceTranscript || '')}</td></tr>`).join('') || '<tr><td colspan="9">沒有修正</td></tr>'}
+        <div class="mm-meta"><span>受試者 <b>${esc(r.pid || 'TEST')}</b></span><span>餐別 <b>${esc(kind)}</b></span><span>照片 <b>${esc(r.photo && r.photo.image || r.photo && r.photo.id)}</b></span>
+          <span>草稿版本 <b>${esc(r.draftVersion || '—')}</b></span><span>AI 模型 <b>${esc(r.aiModel || '—')}</b></span><span>appVersion <b>${esc(r.appVersion || '—')}</b></span>
+          <span>進入修改 → 完成 <b>${num(t.editSec)} 秒</b></span><span>照片 → 完成 <b>${num(t.totalSec)} 秒</b></span>
+          <span>修正 <b>${num(r.correctionCount)}</b> 次</span><span>Aid 切換 <b>${num(r.aidSwitchCount)}</b> 次</span><span>Aid 3 追問 <b>${num(r.chat && r.chat.aid3QuestionCount || 0)}</b> 題</span></div>
+        <div class="mm-scroll"><table class="mm-table"><thead><tr><th>#</th><th>時間</th><th>開始後(秒)</th><th>Aid</th><th>方式</th><th>菜</th><th>欄位</th><th>改前 → 改後</th><th>資訊類型</th><th>偏誤類別</th></tr></thead><tbody>
+        ${(r.corrections || []).map(c => `<tr><td>${num(c.seq)}</td><td>${clock(c.at)}</td><td>${num(c.t)}</td><td>${esc(AID[c.aid] || '')}</td><td>${esc(VIA[c.via || c.method] || c.via || c.method || '')}${c.confirmed ? '（確認後）' : ''}${c.taps > 1 ? `（連點 ${c.taps} 次）` : ''}</td>
+          <td>${c.dishNo == null ? '' : num(c.dishNo)} ${esc(c.dishName)}${c.dishDraftName && c.dishDraftName !== c.dishName ? `<br><small>草稿：${esc(c.dishDraftName)}</small>` : ''}</td><td>${esc(fieldLabel(c.field))}</td>
+          <td>${esc(c.from || '（無）')}<span class="mm-arrow">→</span>${esc(c.to || '（無）')}${c.netZero ? '（改回原值）' : ''}</td>
+          <td>${esc(c.infoType || '')}</td><td>${esc(c.biasType || '')}</td></tr>`).join('') || '<tr><td colspan="10">沒有修正</td></tr>'}
         </tbody></table></div>
-        <h3>每個欄位的來源</h3>
-        <div class="mm-scroll"><table class="mm-table"><thead><tr><th>#</th><th>AI 辨識</th><th>名稱</th><th>份量</th><th>做法</th><th>口味</th><th>熱量</th></tr></thead><tbody>
-        ${(r.dishes || []).map(d => { const s = d.fieldSource || {}; return `<tr><td>${num(d.no)}</td><td>${esc(d.aiName || '（使用者補充）')}</td>
-          <td>${esc(d.name)} ${srcTag(s.name)}</td><td>${esc(d.amountText)} ${srcTag(s.amount)}</td><td>${esc(d.cooking ?? '—')} ${s.cooking === 'na' ? '' : srcTag(s.cooking)}</td>
-          <td>${esc(d.taste ?? '—')} ${s.taste === 'na' ? '' : srcTag(s.taste)}</td><td>${d.nutrition && d.nutrition.status === 'ok' ? num(Math.round(d.nutrition.kcal)) + ' kcal' : '—'}</td></tr>`; }).join('')}
+        <h3>每道菜：草稿 → 最終</h3>
+        <div class="mm-scroll"><table class="mm-table"><thead><tr><th>#</th><th>菜名</th><th>食材</th><th>份量</th><th>烹調</th><th>剩多少</th><th>油／鹽／糖</th><th>用過的 Aid</th><th>第一次 → 最後一次修正</th><th>停留(秒)</th><th>逾時</th></tr></thead><tbody>
+        ${(r.dishes || []).map(d => { const dr = d.draft || {}; const span = secs(d.firstEditAt, d.lastEditAt); const over = (d.dwellSec || 0) > 300 || (span || 0) > 300;
+          const diff = (a, b) => (a != null && a !== '' && String(a) !== String(b) ? `<small>${esc(a)} →</small> ` : '') + esc(b == null || b === '' ? '—' : b);
+          const ex = ['oil', 'salt', 'sugar'].map(k => d[k] && d[k].text ? d[k].text : '').map(x => x || '—').join('／');
+          return `<tr><td>${num(d.no)}</td><td>${d.draft ? diff(dr.name, d.name) : esc(d.name) + '<br><small>（使用者補充）</small>'}</td>
+            <td>${diff((dr.ingredients || []).join('、'), (d.ingredients || []).map(i => i.name || i).join('、'))}</td><td>${diff(dr.amountText, d.amountText)}</td>
+            <td>${diff(dr.cooking, d.cooking)}</td><td>${esc(d.leftoverText || '—')}</td><td>${esc(ex)}</td><td>${esc(aidsText(d.aidsUsed))}</td>
+            <td>${d.firstEditAt ? `${clock(d.firstEditAt)} → ${clock(d.lastEditAt)}` : '—'}</td><td>${num(d.dwellSec)}</td><td>${over ? '<span class="mm-tag t-over">#9 逾時</span>' : ''}</td></tr>`; }).join('')}
         </tbody></table></div>
-        <h3>AI 追問</h3>
-        <div class="mm-scroll"><table class="mm-table"><thead><tr><th>題</th><th>問題</th><th>回答</th><th>方式</th><th>份量</th><th>回答花(秒)</th></tr></thead><tbody>
-        ${(r.followups || []).map(f => `<tr><td>${num(f.no)}</td><td>${esc(f.question)}</td><td>${esc(f.answerText || f.answer || '（沒有回答）')}</td><td>${esc(METHOD_LABEL[f.method] || f.method || '')}</td>
-          <td>${esc(f.amountBefore)} → ${esc(f.amountAfter || '')}</td><td>${num(f.answerSec)}</td></tr>`).join('') || '<tr><td colspan="6">沒有追問</td></tr>'}
+        <h3>Aid 選擇與切換</h3>
+        <div class="mm-scroll"><table class="mm-table"><thead><tr><th>時間</th><th>開始後(秒)</th><th>從</th><th>到</th></tr></thead><tbody>
+        ${(r.aidSwitches || []).map(a => `<tr><td>${clock(a.at)}</td><td>${num(a.t)}</td><td>${esc(AID[a.from] || '（第一次選）')}</td><td>${esc(AID[a.to] || '')}</td></tr>`).join('') || '<tr><td colspan="4">沒有進入修改</td></tr>'}
         </tbody></table></div>
-        <h3>對話（語音的原始轉錄另外列出）</h3>
-        <div class="mm-scroll"><table class="mm-table"><thead><tr><th>時間</th><th>誰</th><th>送給 AI 的文字</th><th>方式</th><th>語音原始轉錄</th></tr></thead><tbody>
-        ${((r.chat && r.chat.messages) || []).map(m => `<tr><td>${clock(m.at)}</td><td>${m.role === 'user' ? '受試者' : 'AI'}</td><td>${esc(m.text)}</td>
-          <td>${esc(METHOD_LABEL[m.method] || m.method || '')}</td><td>${esc(m.voiceTranscript || '')}</td></tr>`).join('')}
+        <h3>語音打字輸入／對話（語音的原始轉錄另外列出）</h3>
+        <div class="mm-scroll"><table class="mm-table"><thead><tr><th>時間</th><th>Aid</th><th>誰</th><th>內容</th><th>方式／結果</th><th>語音原始轉錄</th></tr></thead><tbody>
+        ${((r.chat && r.chat.messages) || []).map(m => `<tr><td>${clock(m.at)}</td><td>${esc(AID[m.aid] || '')}</td><td>${m.role === 'user' ? '受試者' : 'AI'}</td><td>${esc(m.text)}${m.failed ? '（送出失敗）' : ''}</td>
+          <td>${esc(m.role === 'user' ? (VIA[m.via || m.method] || '') : [m.isClarification ? '追問' : '', m.decision ? { confirmed: '受試者確認', declined: '受試者說不用', skipped: '沒有回應' }[m.decision] : '', m.dropped && m.dropped.length ? `擋掉 ${m.dropped.length} 項（沒說的數字／食物）` : ''].filter(Boolean).join('、'))}</td>
+          <td>${esc(m.voiceTranscript || '')}</td></tr>`).join('') || '<tr><td colspan="6">沒有</td></tr>'}
         </tbody></table></div>`;
-    } catch (err){ box.textContent = err.message; }
+    } catch (err){ if (token === detailToken) box.textContent = err.message; }
   }
 
   /* downloads (with the header, saved as blobs) */
   async function download(format, name){
     try {
-      const res = await api(`/api/admin/multi/export?format=${format}&${pidQuery()}`);
+      const res = await api(`/api/admin/multi/export?format=${format}&${filterQuery()}`);
       const blob = await res.blob();
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);

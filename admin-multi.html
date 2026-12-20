@@ -25,6 +25,8 @@
   .mm-meta{ display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--ink-soft); margin-bottom: 10px; }
   .mm-meta b{ color: var(--ink); }
   h3{ font-size: 15px; margin: 16px 0 8px; }
+  .t-over{ background: #ffe7df; color: #b4471f; }
+  .mm-note{ font-size: 12px; color: var(--ink-soft); margin: 6px 0 0; }
 </style>
 </head>
 <body>
@@ -48,14 +50,16 @@
       <h2>多模態版紀錄</h2>
       <form class="mm-actions" id="filterForm">
         <input id="fPid" placeholder="受試者編號 pid">
-        <label><input type="checkbox" id="fHideTest" checked> 隱藏測試資料（TEST／DEVTEST）</label>
+        <label><input type="checkbox" id="fHideTest" checked> 隱藏測試資料（TEST／DEVTEST／沒有 pid）</label>
+        <label><input type="checkbox" id="fHidePractice" checked> 隱藏練習餐</label>
         <button type="submit" class="btn btn-primary">重新整理</button>
-        <button type="button" class="btn btn-outline" id="dlDishes">下載菜色 CSV</button>
-        <button type="button" class="btn btn-outline" id="dlCorr">下載修正紀錄 CSV</button>
+        <button type="button" class="btn btn-outline" id="dlDishes">下載 CSV（每道菜一列）</button>
+        <button type="button" class="btn btn-outline" id="dlCorr">下載 CSV（每次修正一列）</button>
         <button type="button" class="btn btn-outline" id="dlJson">下載 JSON</button>
         <span class="mm-msg" id="listMsg"></span>
       </form>
       <div class="mm-scroll"><table class="mm-table" id="listTable"></table></div>
+      <p class="mm-note">每一列是一位受試者的一餐。#9 逾時＝一道菜的停留時間（點選時選著這道菜的時間）或第一次到最後一次修正超過 5 分鐘。時間只在後台，APP 不顯示。</p>
     </section>
     <section class="card" id="detail" hidden></section>
   </div>

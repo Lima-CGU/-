@@ -680,30 +680,42 @@ python3 -m http.server 8000
 - **日記彙總頁的熱量/營養素**:目前 Diary 卡片已經可以修改單一菜色的名稱跟份量/烹調方式/糖/鹽,但還沒有熱量或營養素計算(app 裡完全沒有這類資料來源,不打算之後放假數字)
 - **Render 免費方案的休眠問題**:閒置約 15 分鐘後會睡眠,冷啟動時第一次 AI 辨識要多等約 80 秒。目前不升級付費方案,改用:App 一載入就在背景呼叫一次後端 `GET /` 喚醒它(不等待、失敗不顯示、不記事件、不影響計時),並在受試者開始前先用 App 示範練習,或在後台確認「伺服器狀態」是「醒著」(見上方「後台使用說明」)。
 
-## 多模態版（單一組，`?study=multi`）
+## 多模態版（單一組，`?study=multi`，12/17 論文表格範本）
 
-示範版，與三組研究（A／B／C）完全分開。
+與三組研究（A／B／C）完全分開。
 
-- **進入**：`index.html?study=multi`（可加 `&pid=P001&meal=M01`）。index.html 只在有 `study=multi` 時導向 `multi.html`；沒有這個參數時 App 與原本完全相同。
-- **檔案**：`multi.html`、`multi.js`、`multi.css`、`multi/multi-config.json`（示範設定）、`multi/demo-*.svg`（示範插圖）。後台：`admin-multi.html` + `admin-multi.js`（密碼同 `admin.html`）。
-- **資料**：`POST /api/multi/records` → Firestore collection **`multi_meals`**（三組的 `meals`／`photos` 不受影響）。後台 API：`/api/admin/multi/records`、`/api/admin/multi/records/:id`、`/api/admin/multi/export?format=csv|corrections|json`。
-- **流程**：A 開始 → B 選照片（九宮格）→ C 確認照片＋情境卡 → AI 草稿 → D 修正（點食物＝數量面板 ±½、份／個／克／盤；聊天列＝沿用 B/C 的 `/api/chat`）→ 按「完成」後依固定規則最多追問 2 題 → H 存檔紀錄（推測／✓ 確認／已修改）→ 營養摘要。
-- **追問規則**：熱量最高的那一樣，若份量仍是 AI 推測（使用者沒改也沒確認）→ 第 1 題；熱量第二高的同樣規則 → 第 2 題。快速選項：全部（×1，算確認）／大約一半（×½）／少於一半（×⅓，暫定）。
-- **欄位來源**：`ai_inferred`（AI 或預設值補上）、`user_confirmed`（使用者說過或確認，值與 AI 相同）、`user_edited`（使用者改掉 AI 的值）。
-- **修正紀錄**（`record.corrections`，一次一筆）：`at`、`t`（開始後秒數）、`phase`（draft／followup／saved）、`dishNo`、`dishName`、`field`（amount／unit／name／taste／cooking／note／add）、`from` → `to`、`method`（button／typing／voice）、`kind`（edit／confirm／add）、`source`、`voiceTranscript`。
-- **語音**：原始轉錄存在 `chat.messages[].voiceTranscript`（與送給 AI 的 `text` 分開）；打字與語音走同一條路徑（同樣的同音字修正後送給 AI）。
-- **時間**：`times.startedAt`（按「開始記錄」）、`photoPickedAt`、`cardShownAt`、`cardConfirmedAt`、`cardViewSec`、`cardReopens`、`draftAt`、`finishPressedAt`、`savedAt`、`totalSec`、`correctionSec`。
+- **進入**：`index.html?study=multi&pid=P001`（沒有 pid 記為 `TEST`）。index.html 只在有 `study=multi` 時導向 `multi.html`。
+- **檔案**：`multi.html`、`multi.js`、`multi.css`、`multi/multi-config.json`（固定 AI 草稿）、`multi/meal1–3.jpg`。後端：`backend/multi-chat.js`（AI 規則）、`backend/multi-categories.js`（修正類別，前後端共用）、`backend/multi-records.js`。後台：`admin-multi.html` + `admin-multi.js`（密碼同 `admin.html`）。
+- **固定順序**：練習餐（meal3）→ 第 1 餐 Meal A（meal1）→ 第 2 餐 Meal B（meal2）→「已完成，謝謝您」。重新整理會從同一餐重來；3 餐都完成後重新整理停在結束畫面（換 `?pid=` 才會開新的一輪）。
+- **固定 AI 草稿**：`multi/multi-config.json`（`draftVersion`、每餐 `dishes`：name、foodType、x／y 標記位置（照片寬高 %）、amount、unit、cooking、ingredients ≤ 3；`nameChoices`＝Aid 1「改菜名」清單）。所有人看到同一份；不呼叫 `/api/detect`。研究人員改草稿時請一併改 `draftVersion`。**標準答案不要放進這個檔案**（公開 repo）；私有版本放 `multi-private/multi-config.json`，用 `&photoset=private` 讀。
+- **流程**：照片 → AI 紀錄總覽 →「下一步」→ D（照片＋菜色）→「修改」→ 選 Aid（之後上方可隨時切換）→「回到總覽」→「完成」→ 下一餐。情境卡是紙本，APP 不顯示。
+- **Aid 1 點選**：點照片上的數字選菜（補充的菜在照片下方的按鈕）→ 菜名排（改菜名＝清單、改份量、剩多少：全吃完／剩一些／剩一半／剩很多）→ 標籤：食材 → 烹調 → 其他（左邊出現油、鹽、糖）。−／＋ 一格 0.5（克一格 10）、單位格依食物類型；食材與油鹽糖可「清除」。不能新增食物或食材。
+- **Aid 2 語音打字輸入**：AI 不追問，直接填入，回覆「已填入：…」。**Aid 3 對話**：AI 可追問（每餐最多 2 題），提出的修改要受試者按「確認更新」才寫入。兩者都有 🎤、打字、AI 的 3 個選項按鈕。
+- **AI 規則**（`POST /api/multi/chat`，伺服器端強制）：使用者沒說的數字一律不填（「很鹹」→ 鹽「偏鹹」）；回覆／追問／選項不能出現紀錄與使用者話裡都沒有的食物（不提示答案）；新食物、新食材、新菜名必須來自使用者的話；「裡面包／夾」→ 那道菜的食材，「下面／旁邊」→ 新的一道菜；組合菜比例用 `composite-dishes.js`（使用者說 2:1:1 才算）。後端還沒部署這支 API 時，頁面自動改用舊的 `/api/chat`，同樣套用「不填沒說的數字、只收使用者說的食物」。
+- **剩多少的熱量**：全吃完 ×1、剩一些 ×0.75、剩一半 ×0.5、剩很多 ×0.25（暫定）。
+
+### 紀錄（Firestore `multi_meals`，每位受試者每餐一筆）
+
+- `pid`、`sessionId`（同一輪 3 餐相同）、`mealKind`（practice／A／B）、`practice`、`draftVersion`、`appVersion`、`aiModel`（後端存檔時寫入 `OPENAI_MODEL`）、`photo`。
+- `draft`（草稿）、`dishes[]`（最終：name、ingredients、amount、unit、cooking、leftover、oil／salt／sugar、plate、ratio、notes、kcal、`draft`、`aidsUsed`、`firstEditAt`、`lastEditAt`、`dwellSec`＝Aid 1 選著這道菜的累計秒數）。
+- `corrections[]`（一個欄位改一次＝一筆）：`seq`、`startAt`／`at`、`t`、`aid`（1／2／3）、`via`（tap／voice／typed／suggestion）、`dishNo`、`dishName`、`dishDraftName`、`field`、`from` → `to`、`infoType`（菜名／份量或單位／烹調方式／隱藏食物／食用情境）、`biasType`（烹調方式／食材／盤子大小／份量／吃之前vs剩下多少／口味／額外添加）、`hidden`、`confirmed`（Aid 3）、`taps`／`netZero`（2.5 秒內連點 −／＋ 合併）。
+- `aidSwitches[]`、`aidSwitchCount`、`aidsUsed`、`times`（`startedAt`、`overviewAt`、`draftEnteredAt`、`doneAt`、`totalSec`、`editSec`＝進入 D → 完成）、`chat.messages`（含語音原始轉錄、AI 提出與被擋掉的修改、受試者確認與否）。
+
+### 後台
+
+- 預設隱藏測試資料（TEST／DEVTEST／沒有 pid）與練習餐；下載使用同樣的篩選。
+- CSV (a) 每道菜一列：草稿值、最終值、用過的 Aid、第一次與最後一次修正時間、停留秒數、`overtime9`（停留或第一次→最後一次修正超過 5 分鐘＝「#9 逾時」）。CSV (b) 每次修正一列：菜、欄位、改前、改後、Aid、資訊類型、偏誤類別、時間。每列都有 `aiModel`、`appVersion`。
+- 12/17 之前的舊紀錄仍可讀，餐別顯示「舊版」。
 
 ### 正式照片（Study 1）放哪裡 — 不能進 repo
 
 1. 在專案根目錄建立 `multi-private/`（已列在 `.gitignore`，不會被 commit）。
 2. 放照片（JPG/PNG）與 `multi-private/multi-config.json`，格式與 `multi/multi-config.json` 相同：
    ```json
-   { "demo": false,
-     "photos": [ { "id": "S1-01", "image": "S1-01.jpg", "title": "餐點 1", "card": ["吃了大約一半", "底下藏了高麗菜"] } ] }
+   { "draftVersion": "private-v1", "meals": [ { "id": "A", "kind": "A", "label": "第 1 餐", "image": "meal1.jpg", "dishes": [ … ] } ], "nameChoices": { … } }
    ```
    `image` 寫相對於 `multi-private/` 的檔名。標準答案請另存在 `multi-private/`（App 不讀它）。
-3. 用本機伺服器開 `http://localhost:5600/index.html?study=multi&photoset=private&pid=P001`。GitHub Pages 上沒有這個資料夾，所以網站上只會看到示範照片。
+3. 用本機伺服器開 `http://localhost:5600/index.html?study=multi&photoset=private&pid=P001`。GitHub Pages 上沒有這個資料夾，所以網站上只會用 `multi/multi-config.json`。
 
 ### 測試
 
@@ -719,4 +731,4 @@ node tests/regression-abc.js --compare tests/regression-abc.baseline.json after.
 node tests/multi-e2e.js http://localhost:5600
 ```
 
-前兩行證明三組的 userActionCount 與事件序列沒有改變；最後一行走完多模態版全流程（mock 後端）並更新 `docs/multi-screenshots/`。
+前兩行證明三組的 userActionCount 與事件序列沒有改變（⚠️ 12/20：此腳本在目前 main 上就跑不完，A 組第 4 頁流程已改，需另外更新）；最後一行走完多模態版 3 餐（mock 後端）、後台與兩種 CSV，並更新 `docs/multi-screenshots/`。AI 規則：`node backend/scripts/test-multi-chat-1220.js`。

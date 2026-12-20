@@ -711,7 +711,10 @@
       if (sentAid === 2){
         // Aid 2: fills in at once, never asks back
         const changes = applyOps(ops, via, { aid: 2, text });
-        aiMsg.text = changes.length ? `已填入：${changes.map(c => c.summary).join('；')}` : (data.offTopic ? data.reply : '沒有聽懂要改哪裡，請再說一次（例如：白飯只吃半碗）。');
+        aiMsg.text = changes.length ? `已填入：${changes.map(c => c.summary).join('；')}`
+          : data.offTopic ? data.reply
+          : ops.length ? '紀錄裡已經是這樣了，沒有更改。'
+          : '沒有聽懂要改哪裡，請再說一次（例如：白飯只吃半碗）。';
         aiMsg.applied = changes.map(c => c.seq);
         addMessage('ai', aiMsg.text);
       } else {
