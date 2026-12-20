@@ -315,18 +315,19 @@
     if (mealCfg && mealCfg.image && oi.getAttribute('src') !== mealCfg.image) oi.src = mealCfg.image;
     const oo = $('mOverviewOverlay');
     oo.innerHTML = dishes.filter(d => d.onPhoto && d.x != null)
-      .map(d => `<span class="marker marker-static" style="left:${d.x}%;top:${d.y}%"><span class="num">${d.no}</span></span>`).join('');
+      .map(d => `<span class="marker marker-static" style="left:${d.x}%;top:${d.y}%">${numHtml(d, d.firstEditAt ? 'done' : 'draft')}</span>`).join('');
     $('mOverviewTotal').innerHTML = totalHtml();
     $('mOverviewList').innerHTML = dishes.map(d => {
+      const tg = fieldTagger(d);
       const ex = EXTRAS.map(e => extraText(d.extras[e.key]) ? `${e.label} ${extraText(d.extras[e.key])}` : '').filter(Boolean).join('、');
       return `<article class="saved-dish">
-        <div class="saved-head"><span class="num">${d.no}</span><b class="dish-name">${esc(d.name)}${d.onPhoto ? '' : ' <small>（補充）</small>'}</b>${kcalHtml(d)}</div>
+        <div class="saved-head">${numHtml(d, d.firstEditAt ? 'done' : 'draft')}<b class="dish-name">${esc(d.name)}${d.onPhoto ? '' : ' <small>（補充）</small>'}</b>${modTag(d)}${kcalHtml(d)}</div>
         <dl class="ov">
-          <dt>食材</dt><dd>${esc(d.ingredients.map(ingText).join('、') || '—')}</dd>
-          <dt>份量</dt><dd>${esc(amountText(d))}${d.leftover ? `（${esc(leftoverLabel(d.leftover))}）` : ''}</dd>
-          ${d.category === 'beverage' ? `<dt>甜度</dt><dd>${esc(d.sweetness || '未填')}</dd>` : `<dt>烹調</dt><dd>${esc(d.cooking || '—')}</dd>`}
-          ${ex ? `<dt>其他</dt><dd>${esc(ex)}</dd>` : ''}
-          ${d.notes.length ? `<dt>備註</dt><dd>${esc(d.notes.join('；'))}</dd>` : ''}
+          <dt>食材</dt><dd>${esc(d.ingredients.map(ingText).join('、') || '—')} ${tg('ing')}</dd>
+          <dt>份量</dt><dd>${esc(amountText(d))}${d.leftover ? `（${esc(leftoverLabel(d.leftover))}）` : ''} ${tg('amount')}</dd>
+          ${d.category === 'beverage' ? `<dt>甜度</dt><dd>${esc(d.sweetness || '未填')} ${tg('cook')}</dd>` : `<dt>烹調</dt><dd>${esc(d.cooking || '—')} ${tg('cook')}</dd>`}
+          ${ex ? `<dt>其他</dt><dd>${esc(ex)} ${tg('other')}</dd>` : ''}
+          ${d.notes.length ? `<dt>備註</dt><dd>${esc(d.notes.join('；'))} ${tg('note')}</dd>` : ''}
         </dl></article>`;
     }).join('');
   }
@@ -399,23 +400,23 @@
     dishes.filter(d => d.onPhoto && d.x != null).forEach(d => {
       const m = document.createElement('button');
       m.type = 'button';
-      m.className = 'marker' + (d.no === selectedNo ? ' is-on' : '') + (d.lastEditAt ? ' is-done' : '');
+      m.className = 'marker' + (d.no === selectedNo ? ' is-on' : '') + (d.firstEditAt ? ' is-done' : '');
       m.style.left = `${d.x}%`;
       m.style.top = `${d.y}%`;
       m.setAttribute('aria-label', `${d.no} ${d.name}`);
-      m.innerHTML = `<span class="num">${d.no}</span><span class="label">${esc(d.name)}</span>`;
+      m.innerHTML = `${numHtml(d)}<span class="label">${esc(d.name)}</span>`;
       m.addEventListener('click', () => onMarker(d));
       ov.appendChild(m);
     });
     const extra = dishes.filter(d => !d.onPhoto || d.x == null);
     $('mExtraDishes').hidden = aid !== 1 || !extra.length;
-    $('mExtraDishes').innerHTML = extra.map(d => `<button type="button" class="tag${d.no === selectedNo ? ' is-on' : ''}" data-no="${d.no}">${d.no} ${esc(d.name)}</button>`).join('');
+    $('mExtraDishes').innerHTML = extra.map(d => `<button type="button" class="tag tag-extra${d.no === selectedNo ? ' is-on' : ''}" data-no="${d.no}">${numHtml(d)} ${esc(d.name)}${modTag(d)}</button>`).join('');
     $('mExtraDishes').querySelectorAll('[data-no]').forEach(b => b.addEventListener('click', () => onMarker(dishes.find(x => x.no === Number(b.dataset.no)))));
     const list = $('mDishList');
     list.hidden = aid === 1;
     list.innerHTML = dishes.map(d => `<li class="dish-row${d.no === selectedNo ? ' is-on' : ''}">
-      <span class="num">${d.no}</span>
-      <span class="name">${esc(d.name)}${d.onPhoto ? '' : ' <small>（補充）</small>'}
+      ${numHtml(d)}
+      <span class="name">${esc(d.name)}${d.onPhoto ? '' : ' <small>（補充）</small>'}${modTag(d)}
         <small class="ings">${esc(d.ingredients.map(ingText).join('、'))}${d.cooking ? `・${esc(d.cooking)}` : ''}${d.sweetness ? `・${esc(d.sweetness)}` : ''}${d.leftover ? `・${esc(leftoverLabel(d.leftover))}` : ''}${EXTRAS.map(e => extraText(d.extras[e.key]) ? `・${e.label} ${esc(extraText(d.extras[e.key]))}` : '').join('')}${d.plate ? `・盤子${esc(d.plate)}` : ''}</small></span>
       <span class="amount-tag">${esc(amountText(d))}</span>${kcalHtml(d)}</li>`).join('');
     if (aid === 1) renderTagCard();
@@ -448,6 +449,18 @@
     meal.dwellStart = null;
   }
   const selected = () => dishes.find(d => d.no === selectedNo) || null;
+  // 編號狀態：正在修改（選定）= 實心紫；改過 = 綠；還沒改（AI 草稿）= 空心
+  const numState = d => (d.no === selectedNo ? 'on' : d.firstEditAt ? 'done' : 'draft');
+  const numHtml = (d, st) => `<span class="num st-${st || numState(d)}">${d.no}</span>`;
+  const modTag = d => (d.firstEditAt ? ' <small class="mod-tag">已修改</small>' : '');
+  // 總覽：每個欄位改過 → 已修改，沒改 → 推測（依這道菜的修正紀錄）
+  const FIELD_GROUP = f => (f === 'name' ? 'name' : f === 'amount' || f === 'leftover' ? 'amount' : f === 'cooking' || f === 'sweetness' ? 'cook'
+    : f === 'ingredient-add' || f === 'ratio' || f.startsWith('ingredient:') ? 'ing' : f === 'note' ? 'note' : f === 'dish-add' ? 'all'
+    : f === 'oil' || f === 'salt' || f === 'sugar' || f === 'plate' ? 'other' : '');
+  function fieldTagger(d){
+    const mod = new Set(meal.corrections.filter(c => c.dishNo === d.no).map(c => FIELD_GROUP(String(c.field))));
+    return g => (mod.has(g) || mod.has('all') ? '<span class="fs fs-mod">已修改</span>' : '<span class="fs fs-guess">推測</span>');
+  }
 
   function renderTagCard(){
     const d = selected();
@@ -458,7 +471,7 @@
     const isOther = tab === 'other' || (tab || '').startsWith('extra:');
     card.innerHTML = `
       <div class="tc-top">
-        <div class="tc-name"><span class="num">${d.no}</span><span class="tc-title">${esc(d.name)}</span>${kcalHtml(d)}</div>
+        <div class="tc-name">${numHtml(d, 'on')}<span class="tc-title">${esc(d.name)}</span>${kcalHtml(d)}</div>
         <div class="tc-actions">
           <button type="button" class="tc-btn${tab === 'name' ? ' is-on' : ''}" data-act="name">改菜名</button>
           <button type="button" class="tc-btn${tab === 'amount' ? ' is-on' : ''}" data-act="amount">改份量 <b>${esc(amountText(d))}</b></button>
@@ -597,24 +610,49 @@
     return d.extras[t.field] && d.extras[t.field].amount != null ? fmtAmount(d.extras[t.field].amount, d.extras[t.field].unit) : '';
   }
 
-  /* 改菜名：清單選擇 (never free text in Aid 1) */
-  let nameDish = null;
-  function openNameSheet(d){
-    nameDish = d;
-    logEvent('rename_opened', { no: d.no });
+  /* 改菜名：清單選擇 (never free text in Aid 1).
+     先只顯示這道菜的相關菜名（multi-config.json nameRelated，key = 草稿菜名；目前的菜名排第一個，
+     其餘固定順序、不標示答案），「更多」才展開 nameChoices 全部。 */
+  let nameDish = null, nameMore = false;
+  function nameChoiceList(d, all){
     const nc = config.nameChoices || [];
-    const list = Array.isArray(nc) ? nc : (nc[d.foodType] || nc.other || []);
-    const choices = [...new Set([d.name, ...list])];
-    $('mNameTitle').textContent = `${circled(d.no)} 改菜名`;
-    $('mNameChoices').innerHTML = choices.map(n => `<button type="button" class="unit-btn${n === d.name ? ' is-on' : ''}">${esc(n)}</button>`).join('');
-    $('mNameChoices').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    const full = Array.isArray(nc) ? nc : (nc[d.foodType] || nc.other || []);
+    const rel = (config.nameRelated || {})[(d.draft && d.draft.name) || d.name];
+    if (!Array.isArray(rel) || !rel.length) return [...new Set([d.name, ...full])]; // no related group → the whole list
+    const list = [...new Set([d.name, ...rel])];
+    return all ? [...new Set([...list, ...full])] : list.slice(0, 8);
+  }
+  function renderNameChoices(){
+    const d = nameDish;
+    if (!d) return;
+    const choices = nameChoiceList(d, nameMore);
+    const hasRel = Array.isArray((config.nameRelated || {})[(d.draft && d.draft.name) || d.name]);
+    $('mNameChoices').innerHTML = choices.map(n => `<button type="button" class="unit-btn${n === d.name ? ' is-on' : ''}" data-name="${esc(n)}">${esc(n)}</button>`).join('')
+      + (!nameMore && hasRel ? '<button type="button" class="unit-btn more-btn" data-more="1">更多 ▾</button>' : '');
+    $('mNameChoices').querySelectorAll('[data-name]').forEach(b => b.addEventListener('click', () => {
       const before = d.name;
-      d.name = b.textContent;
+      const moreUsed = nameMore;
+      d.name = b.dataset.name;
       $('mNameSheet').hidden = true;
-      if (addCorrection(d, 'name', before, d.name, 'tap')) updateNutrition(d);
+      if (addCorrection(d, 'name', before, d.name, 'tap', moreUsed ? { moreUsed: true } : undefined)) updateNutrition(d);
       nameDish = null;
       renderAll();
     }));
+    const more = $('mNameChoices').querySelector('[data-more]');
+    if (more) more.addEventListener('click', () => {
+      nameMore = true;
+      d.renameMore = true;
+      logEvent('rename_more', { no: d.no });
+      renderNameChoices();
+      $('mNameChoices').scrollIntoView({ block: 'nearest' });
+    });
+  }
+  function openNameSheet(d){
+    nameDish = d;
+    nameMore = false;
+    logEvent('rename_opened', { no: d.no });
+    $('mNameTitle').textContent = `${circled(d.no)} 改菜名`;
+    renderNameChoices();
     $('mNameSheet').hidden = false;
   }
   $('mNameCancel').addEventListener('click', () => { $('mNameSheet').hidden = true; logEvent('rename_cancelled', { no: nameDish && nameDish.no }); nameDish = null; });
@@ -1025,7 +1063,7 @@
       sugar: { ...d.extras.sugar, text: extraText(d.extras.sugar) },
       notes: d.notes, draft: d.draft,
       aidsUsed: (d.aidsUsed || []).slice().sort(), firstEditAt: d.firstEditAt || null, lastEditAt: d.lastEditAt || null,
-      dwellSec: meal.dwell[d.no] || 0,
+      dwellSec: meal.dwell[d.no] || 0, renameMore: !!d.renameMore,
       kcal: kcalOf(d), nutrition: d.nut && d.nut.status !== 'loading' ? d.nut : { status: 'failed' }
     };
   }
