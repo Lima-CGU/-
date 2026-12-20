@@ -71,5 +71,21 @@ const run = async (aid, message, reply, extra = {}) => mc.chat({ aid, dishes: DI
   r = await run(2, '白飯是用煮的', { reply: '好', ops: [{ op: 'cooking', no: 1, cooking: '水煮' }, { op: 'cooking', no: 9, cooking: '炒' }, { op: 'cooking', no: 1, cooking: '微波' }] });
   assert.deepStrictEqual(r.ops, [{ op: 'cooking', no: 1, cooking: '煮' }]);
   assert.strictEqual((await mc.chat({ aid: 1, message: 'x' }, async () => ({}))).httpStatus, 400);
+  // (12/20) selected dish: an op with no dish → the selected one; a dish named by the model wins; the prompt tells the model
+  r = await run(2, '只吃一半', { reply: '好', ops: [{ op: 'leftover', no: null, leftover: 'half' }] }, { selected: 2 });
+  assert.deepStrictEqual(r.ops, [{ op: 'leftover', no: 2, leftover: 'half' }], 'selected dish used when the op has none');
+  r = await run(2, '白飯吃一半', { reply: '好', ops: [{ op: 'leftover', no: 1, leftover: 'half' }] }, { selected: 2 });
+  assert.deepStrictEqual(r.ops, [{ op: 'leftover', no: 1, leftover: 'half' }], 'the sentence wins over the selection');
+  r = await run(2, '只吃一半', { reply: '好', ops: [{ op: 'leftover', no: null, leftover: 'half' }] });
+  assert.deepStrictEqual(r.ops, [], 'nothing selected: no guessing');
+  r = await run(2, '只吃一半', { reply: '好', ops: [{ op: 'leftover', leftover: 'half' }] }, { selected: 99 });
+  assert.deepStrictEqual(r.ops, [], 'unknown selection ignored');
+  const msgs = mc.buildMessages(mc.parseRequest({ aid: 2, dishes: DISHES, message: '只吃一半', selected: 3 }));
+  assert.ok(msgs.some(m => m.role === 'system' && /選定了第 3 道：炒三色豆/.test(m.content)));
+  assert.ok(!mc.buildMessages(mc.parseRequest({ aid: 2, dishes: DISHES, message: 'x' })).some(m => /選定了第/.test(m.content)));
+  r = await run(2, '2比1比1', { reply: '好', ops: [] }, { selected: 3 });
+  assert.deepStrictEqual(r.ops.map(o => [o.op, o.no]), [['ratio', 3]], 'ratio target = the selected composite dish');
+  r = await run(2, '2比1比1', { reply: '好', ops: [] });
+  assert.deepStrictEqual(r.ops, [], 'no selection, no dish named: no ratio');
   console.log('multi-chat rules OK');
 })().catch(e => { console.error(e); process.exit(1); });

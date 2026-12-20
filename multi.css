@@ -227,3 +227,41 @@ button{ font: inherit; color: inherit; }
 .ov-photo{ margin-bottom: 8px; }
 .ov-photo .photo img{ max-height: 28vh; }
 .marker-static{ pointer-events: none; cursor: default; }
+
+/* ---------- 12/20: 編號三種狀態（空心＝AI 草稿／實心紫＝正在修改／綠＝改過） ---------- */
+:root{ --done-green: #1f9d55; }
+.num.st-draft{ background: #fff; color: var(--purple-deep); border: 2px solid var(--purple); box-sizing: border-box; }
+.num.st-on{ background: var(--purple); color: #fff; border: 2px solid var(--purple-deep); box-sizing: border-box; }
+.num.st-done{ background: var(--done-green); color: #fff; border: 2px solid var(--done-green); box-sizing: border-box; }
+.marker .num.st-draft{ background: rgba(255,255,255,.92); box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.marker .num.st-on{ border-color: #fff; box-shadow: 0 0 0 4px rgba(109,79,224,.35); }
+.marker .num.st-done{ border-color: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.marker.is-on .num{ box-shadow: 0 0 0 4px rgba(109,79,224,.35); }
+.dish-row.is-on{ border-color: var(--purple); }
+.mod-tag{ display: inline-block; margin-left: 4px; padding: 1px 7px; border-radius: 999px; background: #dff3e6; color: var(--done-green) !important; font-size: 12px !important; font-weight: 700 !important; white-space: nowrap; }
+.fs{ display: inline-block; margin-left: 4px; padding: 0 7px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; vertical-align: 1px; }
+.fs-mod{ background: #dff3e6; color: var(--done-green); }
+.fs-guess{ background: #fff; color: var(--ink-soft); border: 1px dashed #b9b2cc; }
+.tag-extra .num{ width: 22px; height: 22px; font-size: 12px; margin-right: 2px; vertical-align: middle; }
+.saved-head .mod-tag{ flex: none; }
+.more-btn{ border-style: dashed; color: var(--purple-deep); }
+.name-choices .more-btn{ flex-basis: 100%; }
+
+/* ---------- 12/20: 改菜名清單、資料夾分頁式標籤卡 ---------- */
+.tc-tags{ display: flex; flex-wrap: nowrap; gap: 3px; padding: 8px 2px 0; margin-bottom: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -webkit-overflow-scrolling: touch; align-items: flex-end; }
+.tc-tags::-webkit-scrollbar{ display: none; }
+.tc-tags .tag{ flex: none; position: relative; z-index: 1; min-height: 44px; margin-top: 6px; padding: 8px 18px; border: 1.5px solid #d6cff2; border-bottom: 1.5px solid #b9a9f5; border-radius: 12px 12px 0 0; background: #f6f3ff; color: var(--ink-soft); font-size: 15px; font-weight: 700; white-space: nowrap; }
+.tc-tags .tag-cook, .tc-tags .tag-other{ border-style: solid; }
+.tc-tags .tag.is-on{ z-index: 3; margin-top: 0; min-height: 50px; margin-bottom: -1.5px; background: #efebfd; color: var(--purple-deep); border-color: #b9a9f5; border-bottom-color: #efebfd; }
+.tc-body{ position: relative; z-index: 2; background: #efebfd; border: 1.5px solid #b9a9f5; border-radius: 0 12px 12px 12px; padding: 10px 8px; min-height: 120px; }
+.tc-body.has-side{ display: grid; grid-template-columns: 62px 1fr; gap: 0; padding: 10px 8px 10px 0; }
+.tc-side{ display: flex; flex-direction: column; gap: 4px; padding-top: 2px; }
+.tc-side .side-tag{ border: 1.5px solid #d6cff2; border-left: 0; border-radius: 0 12px 12px 0; background: #f6f3ff; color: var(--ink-soft); min-height: 52px; padding: 12px 0; margin-right: 8px; font-size: 17px; font-weight: 800; }
+.tc-side .side-tag.is-on{ margin-right: -1.5px; position: relative; z-index: 3; background: #efebfd; color: var(--purple-deep); border-color: #b9a9f5; border-left: 0; border-right-color: #efebfd; border-radius: 0 12px 12px 0; }
+.tc-side .side-tag{ border-radius: 0 12px 12px 0; }
+.tc-body.has-side .tc-panel{ padding-left: 4px; }
+.tagcard .unit-btn{ background: #fff; }
+.tagcard .unit-btn.is-on{ background: var(--purple); }
+.marker .num.st-draft{ background: rgba(255,255,255,.92); color: var(--purple-deep); }
+.marker .num.st-on{ background: var(--purple); color: #fff; }
+.marker .num.st-done{ background: var(--done-green); color: #fff; }
