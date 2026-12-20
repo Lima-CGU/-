@@ -86,10 +86,14 @@ const PER_UNIT = { 白飯: 200, 炸雞腿: 300, 滷蛋: 70 };
   await page.click('#mPhotoNextBtn');
   await page.waitForSelector('[data-screen="overview"]:not([hidden])');
   assert.strictEqual(await page.locator('#mOverviewList .saved-dish').count(), 6);
+  assert.strictEqual(await page.locator('#mOverviewOverlay .marker').count(), 6);
+  assert.match(await page.getAttribute('#mOverviewImg', 'src'), /meal3\.jpg/);
+  await shot('02b-overview-practice');
   assert.strictEqual(await page.textContent('#mOverviewNextBtn'), '下一步');
   await page.click('#mOverviewNextBtn');
   await page.waitForSelector('[data-screen="draft"]:not([hidden])');
   await page.click('#mBackOverviewBtn');
+  assert.ok(await page.locator('#mOverviewOverlay .marker').count() >= 1);
   assert.strictEqual(await page.textContent('#mOverviewNextBtn'), '完成');
   await page.click('#mOverviewNextBtn');
 
