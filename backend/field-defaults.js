@@ -293,11 +293,16 @@
   // (11/27) also position words: 「醬燒肉塊上有薑絲下方有滷蛋」 -> 醬燒肉塊 / 薑絲 / 滷蛋
   // (longest first, so 上面還有 is one separator, not 上面 + 還有)
   const POSITION_SEPARATORS = ['上面還有', '上面有', '下面有', '下方有', '底下有', '旁邊有', '裡面有', '上有', '下有', '配'];
-  const FOOD_SEPARATORS = new RegExp(POSITION_SEPARATORS.join('|') + '|以及|還有|和|跟|及|[、，,]');
+  // (加 family) 滷蛋加肉鬆 -> 滷蛋 / 肉鬆: longest first, so 加上 is one separator, not 加 + 上.
+  // A 加 word only splits with text on BOTH sides: a leading 「加蛋」 / 「加辣」 stays one word
+  // (masked with ADD_MASK in splitFoods; trailing ones leave an empty piece that is dropped).
+  const ADD_SEPARATORS = ['加上', '再加', '外加', '加了', '加', '與', '另外', '搭'];
+  const ADD_MASK = String.fromCharCode(0xE100);
+  const FOOD_SEPARATORS = new RegExp(POSITION_SEPARATORS.concat(ADD_SEPARATORS).join('|') + '|以及|還有|和|跟|及|[、，,]');
   // (11/17) food words whose 和 / 及 is not a separator: 鮭魚和風沙拉, 和牛漢堡, 及第粥
   // (和牛 only as the first word of a food; 及第 not inside 以及 — see splitFoods)
   // (11/27 review) 配 is a separator, but not inside 配菜 / 搭配 / 配方 / 配料
-  const SPLIT_PROTECTED = ['和菓子', '和風', '和牛', '和式', '及第', '配菜', '搭配', '配方', '配料'];
+  const SPLIT_PROTECTED = ['和菓子', '和風', '和牛', '和式', '及第', '配菜', '搭配', '配方', '配料', '加州', '加工', '加味', '加熱', '加倍', '加大', '加量', '加碼', '加厚'];
   function splitFoods(text){
     // a thousands comma is part of a number, not a separator: 1,000克 -> 1000克
     const raw = String(text || '').trim().replace(/([0-9０-９])[,，](?=[0-9０-９]{3})/g, '$1');
@@ -316,7 +321,10 @@
         } else k = masked.indexOf(w, k + w.length);
       }
     });
-    const unmask = t => SPLIT_PROTECTED.reduce((acc, w, i) => acc.split(String.fromCharCode(0xE000 + i)).join(w), t);
+    // a 加 word at the very start (or right after a separator) has no food before it: keep it whole
+    masked = masked.replace(new RegExp('(^|' + POSITION_SEPARATORS.concat(ADD_SEPARATORS).join('|') + '|以及|還有|和|跟|及|[、，,\\s])(再加|外加|加上|加了|加)', 'g'),
+      (m, lead, w) => lead + w.replace(/加/, ADD_MASK));
+    const unmask = t => SPLIT_PROTECTED.reduce((acc, w, i) => acc.split(String.fromCharCode(0xE000 + i)).join(w), t).split(ADD_MASK).join('加');
     const parts = masked.split(FOOD_SEPARATORS).map(x => unmask(x).trim()).filter(Boolean);
     return parts.length > 1 ? parts : (raw ? [raw] : []);
   }
@@ -331,7 +339,7 @@
   }
 
   return {
-    PORTION_GRAMS_MIN, PORTION_GRAMS_MAX, validGrams, parseGrams, gramsIn, splitFoods, SPLIT_PROTECTED, POSITION_SEPARATORS,
+    PORTION_GRAMS_MIN, PORTION_GRAMS_MAX, validGrams, parseGrams, gramsIn, splitFoods, SPLIT_PROTECTED, POSITION_SEPARATORS, ADD_SEPARATORS,
     DEFAULT_COUNT, MAX_CARDS_PER_PAGE, OPTIONS, FIELDS, CONTAINER_LABELS, FOOD_TYPES, FOOD_TYPE_LABELS, DEFAULTS, APPLICABLE, CARD_GROUPS, CARD_GROUPS_BY_TYPE, COOKING_KEYWORDS, COOKING_EXCEPTIONS,
     normalizeFoodType, cookingFromName, defaultsFor, applicableFields, alwaysCounted, cardGroups, guessFoodType,
     SEASONING_OPTIONS, SEASONING_NONE, SEASONING_OTHER, SEASONING_DEFAULT, SEASONING_MAX_CHARS, seasoningsApply, cleanSeasonings, DEFAULT_COOKING,
