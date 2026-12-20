@@ -53,7 +53,7 @@ const INGREDIENT_WORDS = [
   '奶茶', '紅茶', '綠茶', '豆漿', '牛奶', '咖啡', '米粉', '冬粉', '粄條', '烏龍麵', '油豆腐', '甜不辣'
 ];
 // protected (never changed, never a target of a change) — same words as field-defaults SPLIT_PROTECTED
-const PROTECTED_WORDS = ['和菓子', '和風', '和牛', '和式', '及第', '配菜', '搭配', '配方', '配料'];
+const PROTECTED_WORDS = ['和菓子', '和風', '和牛', '和式', '及第', '配菜', '搭配', '配方', '配料', '加州', '加工', '加味', '加熱', '加倍', '加大', '加量', '加碼', '加厚'];
 // everyday words that must never become a food
 const COMMON_WORDS = [
   '今天', '昨天', '明天', '早餐', '午餐', '晚餐', '宵夜', '點心', '時候', '然後', '因為', '所以', '可以',
