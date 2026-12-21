@@ -55,11 +55,12 @@ const DRAFTS = [
     4: ['炒泡麵', 'food', [ING('炒泡麵', 1, '碗')]], 5: ['煎鯖魚', 'food', [ING('鯖魚', 1, '片')]], 6: ['番茄蛋', 'food', [ING('番茄', 1, '份'), ING('蛋', 1, '顆')]] },
   { 1: ['綠茶', 'beverage', [ING('綠茶', 1, '杯')]], 2: ['炒高麗菜', 'food', [ING('高麗菜', 80, '克')]], 3: ['豆干四季豆', 'food', [ING('豆干', 50, '克'), ING('四季豆', 50, '克')]],
     4: ['白飯', 'food', [ING('白飯', 1, '碗')]], 5: ['炸雞腿', 'food', [ING('雞腿', 1, '隻')]], 6: ['番茄炒蛋', 'food', [ING('番茄', 1, '份'), ING('蛋', 1, '顆')]] },
-  { 1: ['紅茶', 'beverage', [ING('紅茶', 1, '杯')]], 2: ['甜椒花椰菜', 'food', [ING('甜椒', 40, '克'), ING('花椰菜', 60, '克')]], 3: ['豆干牛肉', 'food', [ING('豆干', 50, '克'), ING('牛肉', 50, '克')]],
+  { 1: ['淡綠色飲品', 'beverage', [ING('淡綠色飲品', 1, '份')]], 2: ['甜椒花椰菜', 'food', [ING('甜椒', 40, '克'), ING('花椰菜', 60, '克')]], 3: ['豆干牛肉', 'food', [ING('豆干', 50, '克'), ING('牛肉', 50, '克')]],
     4: ['饅頭', 'food', [ING('饅頭', 1, '個')]], 5: ['炸豬排', 'food', [ING('豬排', 1, '片')]], 6: ['炒綠豆芽', 'food', [ING('綠豆芽', 80, '克')]] }
 ];
 // canned model replies (the real validate() then applies the rules)
 function modelReply(msg){
+  if (/1 是豆漿/.test(msg)) return { reply: '好的，改成豆漿。', ops: [{ op: 'rename', no: 1, name: '豆漿' }], suggestions: [] };
   if (/豆干改成杏鮑菇/.test(msg)) return { reply: '好的，加上杏鮑菇。', ops: [{ op: 'addIngredient', no: 3, name: '杏鮑菇', amount: null, unit: null }], suggestions: ['沒有了', '剩一些'] };
   if (/ingredients/.test(msg)) return { reply: '食材是番茄、蛋，不用改。', ops: [{ op: 'addIngredient', no: 6, name: '雞蛋' }], suggestions: [] };
   if (/下面有高麗菜/.test(msg)) return { reply: '好的，新增高麗菜。', ops: [{ op: 'addDish', name: '高麗菜', category: 'food' }], suggestions: ['是炒的'] };
@@ -387,6 +388,21 @@ const PER_UNIT = { 鯖魚: 200, 豆干: 150, 甜椒: 30 };   // made-up numbers 
   m = await multi();
   assert.strictEqual(m.dishes.find(d => d.no === 7).cooking, '炒', '是炒的 → the new dish');
   assert.strictEqual(m.dishes.find(d => d.no === 5).cooking, '蒸', 'not the dish selected before');
+  // 只有一樣食材的菜：Aid 2 改菜名 = 菜名和食材一起改（份量保留），重新比對資料庫 → 有熱量；① 改過又選中 = 綠色＋紫框
+  await marker(1).click();
+  assert.strictEqual(await marker(1).locator('.num.st-on').count(), 1, 'selected, not edited yet = solid purple');
+  await say('1 是豆漿');
+  m = await multi();
+  assert.strictEqual(m.dishes[0].name, '豆漿'); assert.deepStrictEqual(m.dishes[0].ings, ['豆漿'], 'dish + ingredient renamed');
+  await page.waitForFunction(() => { const g = window.__multi.dishes[0].ingredients[0]; return g.nut && g.nut.status === 'ok'; });
+  const soy2 = await page.evaluate(() => { const g = window.__multi.dishes[0].ingredients[0]; return { amount: g.amount, unit: g.unit, foodId: g.food && g.food.id, kcal: g.nut.total }; });
+  assert.deepStrictEqual(soy2, { amount: 1, unit: '份', foodId: 'm12', kcal: 40 }, 'amount kept, re-matched, 1 份 = 100 克 → 40 kcal');
+  const ren2 = m.corrections.filter(c => c.field === 'name' && c.dishNo === 1).pop();
+  assert.strictEqual(ren2.renameScope, 'dish+ingredient'); assert.strictEqual(ren2.ingredientFrom, '淡綠色飲品'); assert.strictEqual(ren2.ingredient, '豆漿'); assert.strictEqual(ren2.aid, 2);
+  assert.strictEqual(await marker(1).locator('.num.st-done-on').count(), 1, 'edited + selected = green with a purple ring');
+  const row1 = await page.$eval('#mDishList > *:first-child', e => e.textContent);
+  assert.ok(/豆漿/.test(row1) && /40 kcal/.test(row1) && !/無法估算/.test(row1), 'dish ① has kcal, not 無法估算');
+  await shot('aid2-rename-single');
   if (fixer){
     await marker(2).click();
     await say('信包辜也要加');
