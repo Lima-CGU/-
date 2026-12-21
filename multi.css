@@ -344,3 +344,7 @@ button{ font: inherit; color: inherit; }
   padding: 4px 12px; min-height: 34px; font-size: 14px; font-weight: 700; cursor: pointer; margin-left: 2px; }
 .tc-rename:active{ background: var(--purple-soft); }
 .tc-name .tc-title{ flex: 0 1 auto; }
+
+/* 12/21 前測：改過又正在選的菜 = 綠色＋紫色外框 */
+.num.st-done-on{ background: var(--done-green); color: #fff; border: 2px solid #fff; box-sizing: border-box; box-shadow: 0 0 0 3px var(--purple); }
+.marker .num.st-done-on{ background: var(--done-green); color: #fff; border-color: #fff; box-shadow: 0 0 0 4px var(--purple), 0 1px 4px rgba(0,0,0,.25); }

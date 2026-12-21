@@ -312,7 +312,7 @@
   async function autoMatch(pairs){
     const todo = pairs.filter(x => x.g && x.g.name && !x.g.match && !x.g.matchTried);
     if (!todo.length) return;
-    todo.forEach(x => { x.g.matchTried = true; x.g.matchPending = true; });
+    todo.forEach(x => { x.g.matchTried = true; x.g.matchPending = true; x.sent = x.g.name; });
     let exact = {};
     if (PK){
       try {
@@ -320,7 +320,8 @@
         if (res.ok && data && data.exact) exact = data.exact;
       } catch (e){ /* no match → AI estimate as before */ }
     }
-    todo.forEach(({ d, g }) => {
+    todo.forEach(({ d, g, sent }) => {
+      if (g.name !== sent) return;             // renamed meanwhile: the newer match answers for it
       g.matchPending = false;
       const pick = !g.match && PK ? PK.pickPreferred(exact[g.name] || []) : null;
       if (pick){
@@ -738,7 +739,8 @@
   const selected = () => dishes.find(d => d.no === selectedNo) || null;
   // 編號狀態：正在修改（選定）= 實心紫；改過 = 綠；還沒改（AI 草稿）= 空心
   // 按「修改」之前（D 畫面）和總覽一樣：實心紫＝未改、綠＝改過（不可點）
-  const numState = d => (d.no === selectedNo && aid ? 'on' : d.firstEditAt ? 'done' : aid ? 'draft' : 'on');
+  // 選中：改過 → 綠色＋紫色外框（done-on）；沒改過 → 實心紫色（on）。沒選中：改過 → 綠色；沒改過 → 空心
+  const numState = d => (d.no === selectedNo && aid ? (d.firstEditAt ? 'done-on' : 'on') : d.firstEditAt ? 'done' : aid ? 'draft' : 'on');
   const numHtml = (d, st) => `<span class="num st-${st || numState(d)}">${d.no}</span>`;
   const modTag = d => (d.firstEditAt ? ' <small class="mod-tag">已修改</small>' : '');
   // 總覽：每個欄位改過 → 已修改，沒改 → 推測（依這道菜的修正紀錄）
@@ -1365,7 +1367,21 @@
       for (const o of ops || []){
         const d = dishes.find(x => x.no === o.no);
         switch (o.op){
-          case 'rename': if (d){ const b = d.name; d.name = o.name; d.nameMatch = null; note(addCorrection(d, 'name', b, d.name, via, { ...extra, renameScope: 'dish' }), d, o); } break;
+          case 'rename': if (d){
+            const b = d.name; d.name = o.name; d.nameMatch = null;
+            // 只有一樣食材的菜：和點選一樣，菜名和食材一起改（份量、單位保留），再重新比對食物資料庫
+            const g = d.ingredients.length === 1 ? d.ingredients[0] : null;
+            if (g && g.name !== o.name){
+              const fromIng = g.name, beforeIng = ingText(g);
+              g.name = o.name; g.food = null; g.match = null; g.matchTried = false; g.matchPending = false; g.nut = null;
+              g.nutToken = (g.nutToken || 0) + 1;      // an answer for the old name is dropped
+              touched.add(d);                           // re-match the database even if no correction is kept
+              const ix = { ...extra, ingredientFrom: fromIng, ingredient: g.name };
+              // the dish already had this name → only the ingredient changed
+              if (b === d.name) note(addCorrection(d, 'ingredient-rename', beforeIng, ingText(g), via, { ...ix, renameScope: 'ingredient' }), d, o);
+              else note(addCorrection(d, 'name', b, d.name, via, { ...ix, renameScope: 'dish+ingredient' }), d, o);
+            } else note(addCorrection(d, 'name', b, d.name, via, { ...extra, renameScope: g ? 'dish+ingredient' : 'dish' }), d, o);
+          } break;
           // 整道菜的量：只有一個食材時改那個食材（多食材的菜後端會先問是哪個食材）
           case 'amount': if (d && d.ingredients.length === 1){
             const g = d.ingredients[0]; const b = g.amount != null ? fmtAmount(g.amount, g.unit) : '';
