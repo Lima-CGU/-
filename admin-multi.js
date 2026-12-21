@@ -6,6 +6,16 @@
   const TOKEN_KEY = 'pictameal:adminToken';
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // (12/21 階段 4) 每個食材對到的食物資料庫品項
+  const MATCH_LABEL = { db: '資料庫', estimate: '估算', free: '自己輸入' };
+  const MATCH_VIA = { auto: '自動', search: '搜尋', near: '相似', browse: '分類', free: '自己輸入' };
+  function matchHtml(d){
+    const ings = (d.ingredients || []).filter(i => i && typeof i === 'object' && ('matchType' in i || 'foodId' in i));
+    if (!ings.length) return '';
+    return '<br><small>' + ings.map(i => esc(i.name) + '：' + (i.matchType
+      ? `${esc(MATCH_LABEL[i.matchType] || i.matchType)}（${esc(MATCH_VIA[i.matchVia] || i.matchVia || '')}${i.matchQuery && i.matchVia !== 'auto' ? `「${esc(i.matchQuery)}」` : ''}）${i.foodName ? ' ' + esc(i.foodName) : ''}`
+      : 'AI 推估')).join('；') + '</small>';
+  }
   const num = v => (typeof v === 'number' && Number.isFinite(v) ? String(v) : '—');
   const getToken = () => { try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e){ return ''; } };
   const setToken = t => { try { t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY); } catch (e){ /* */ } };
@@ -108,7 +118,7 @@
           const diff = (a, b) => (a != null && a !== '' && String(a) !== String(b) ? `<small>${esc(a)} →</small> ` : '') + esc(b == null || b === '' ? '—' : b);
           const ex = ['oil', 'salt', 'sugar'].map(k => d[k] && d[k].text ? d[k].text : '').map(x => x || '—').join('／');
           return `<tr><td>${num(d.no)}</td><td>${d.draft ? diff(dr.name, d.name) : esc(d.name) + '<br><small>（使用者補充）</small>'}</td>
-            <td>${diff((dr.ingredients || []).map(i => (i && i.name) || i).join('、'), (d.ingredients || []).map(i => i.name || i).join('、'))}</td><td>${diff(dr.amountText, d.amountText)}</td>
+            <td>${diff((dr.ingredients || []).map(i => (i && i.name) || i).join('、'), (d.ingredients || []).map(i => i.name || i).join('、'))}${matchHtml(d)}</td><td>${diff(dr.amountText, d.amountText)}</td>
             <td>${d.category === 'beverage' ? diff(dr.sweetness, d.sweetness) : diff(dr.cooking, d.cooking)}</td><td>${esc(d.leftoverText || '—')}</td><td>${esc(ex)}</td><td>${esc(aidsText(d.aidsUsed))}</td>
             <td>${d.firstEditAt ? `${clock(d.firstEditAt)} → ${clock(d.lastEditAt)}` : '—'}</td><td>${num(d.dwellSec)}</td><td>${over ? '<span class="mm-tag t-over">#9 逾時</span>' : ''}</td></tr>`; }).join('')}
         </tbody></table></div>

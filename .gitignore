@@ -13,3 +13,8 @@ foods1000*.json
 
 # 多模態版：Study 1 正式照片、情境卡與標準答案只放在研究助理自己的電腦
 multi-private/
+
+# multi/food-picker-ui: the package data (foods.json / foods.compact.js contain the teacher's 1000 items) never goes in the repo
+multi/food-picker-ui/data/
+foods.compact.js
+foods.json

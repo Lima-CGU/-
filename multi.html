@@ -7,6 +7,7 @@
 <meta name="theme-color" content="#6d4fe0">
 <title>PICTAMEAL</title>
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="stylesheet" href="multi/food-picker-ui/food-picker/food-picker.css">
 <link rel="stylesheet" href="multi.css">
 </head>
 <body>
@@ -133,39 +134,13 @@
   </section>
 </div>
 
-<!-- 改菜名：清單選擇 -->
-<div class="sheet-backdrop" id="mNameSheet" hidden>
-  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="mNameTitle">
-    <h3 id="mNameTitle">改菜名</h3>
-    <div class="units name-choices" id="mNameChoices"></div>
-    <div class="sheet-actions">
-      <button type="button" class="btn btn-outline" id="mNameCancel">取消</button>
-    </div>
-  </div>
-</div>
-
-<!-- 點選模式：新增菜色／新增食材（打字或從清單點選） -->
-<div class="sheet-backdrop" id="mAddSheet" hidden>
-  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="mAddTitle">
-    <h3 id="mAddTitle">新增菜色</h3>
-    <div class="add-type">
-      <input id="mAddInput" type="text" maxlength="20" autocomplete="off" placeholder="打字輸入">
-      <button type="button" class="btn btn-primary" id="mAddTypedBtn">新增</button>
-    </div>
-    <p class="add-or">或從清單點選</p>
-    <div class="units name-choices" id="mAddChoices"></div>
-    <div class="sheet-actions">
-      <button type="button" class="btn btn-outline" id="mAddCancel">取消</button>
-    </div>
-  </div>
-</div>
-
 <div class="toast" id="mToast" hidden></div>
 
 <script src="backend/field-defaults.js"></script>
 <script src="voice-match.js"></script>
 <script src="backend/composite-dishes.js"></script>
 <script src="backend/multi-categories.js"></script>
+<script src="multi/food-picker-ui/food-picker/food-picker.js"></script>
 <script src="multi.js"></script>
 </body>
 </html>

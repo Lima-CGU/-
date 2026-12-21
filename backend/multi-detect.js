@@ -14,12 +14,12 @@ const fieldDefaults = require('./field-defaults');
 
 const MAX_POSITIONS = 10;
 const MAX_INGREDIENTS = 3;
-const MAX_IMAGE_CHARS = 6 * 1024 * 1024;       // base64 text
-const MAX_RAW_CHARS = 8000;
+const MAX_IMAGE_CHARS = 3 * 1024 * 1024;       // base64 text
+const MAX_RAW_CHARS = 4500;   // < multi-records MAX_STRING (5000)
 const COOKING = ['炒', '炸', '蒸', '煮', '烤', '滷', '煎', '燉', '生食'];
 const COOKING_ALIAS = { 水煮: '煮', 燙: '煮', 汆燙: '煮', 川燙: '煮', 燒烤: '烤', 烘焙: '烤', 沙拉: '生食', 涼拌: '生食', 紅燒: '滷' };
 const UNITS = ['克', '份', '個', '片', '顆', '碗', '杯', '隻', '條'];
-const UNIT_ALIAS = { 公克: '克', g: '克', 塊: '個', 粒: '顆', 盤: '份', 根: '條', 毫升: '杯', ml: '杯' };
+const UNIT_ALIAS = { 公克: '克', g: '克', 塊: '個', 粒: '顆', 盤: '份', 根: '條' };   // 毫升/ml: no conversion to 杯 → amount dropped
 
 function prompt(positions){
   return `你是食物辨識助手。這張照片是一餐，桌上有幾個固定位置，每個位置放一道菜或一杯飲料。

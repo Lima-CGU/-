@@ -7,7 +7,9 @@
  *
  *   練習餐 → 過場 → 第 1 餐 → 過場 → 第 2 餐 → 結束
  *   - AI draft: one automatic retry; two failures → 「AI 辨識失敗」＋重試
- *   - 點選: first ingredient tab open, amount → summary + kcal, 剩下 30 克, add dish (typed) → selected, add ingredient
+ *   - 點選: first ingredient tab open, amount → summary + kcal, 剩下 30 克
+ *   - 點選 + 食物資料庫 (12/21 階段 4, README 第 10 節): 鯖魚 auto-confirmed (units 片/克); 搜尋 zzqq / 黑木耳 / 紫米飯
+ *     (相似 → 估算), Esc keeps the name, 分類, ＋ 新增菜色 / ＋ 新增食材 / 改菜名 (one ingredient) in the same sheet, 430 px
  *   - 對話: 豆干改成杏鮑菇 = replace; 沒有了 = 要完成修改嗎 (leftover unchanged); 中英混合 = no change
  *   - 語音打字輸入: no bubbles / option buttons; 下面有高麗菜 → 是炒的 changes the new dish; 信包辜 → 杏鮑菇
  *
@@ -18,6 +20,22 @@ const fs = require('fs');
 const assert = require('assert');
 const { chromium } = require('playwright');
 const multiChat = require('../backend/multi-chat');
+const multiFoods = require('../backend/multi-foods');
+// a made-up food database (names generic, numbers invented — never the teacher's table); the real
+// multi-foods.js search / match / browse / kcal rules run on it
+multiFoods._setFoods([
+  { id: 'm1', name: '鯖魚', category: '魚貝類', unit: '片', kcal: 200, refWeightG: 100 },
+  { id: 'm2', name: '高麗菜', category: '蔬菜類', unit: '碗', kcal: 30, refWeightG: 100 },
+  { id: 'm3', name: '高麗菜', category: '蔬菜類', unit: '公克(g)', kcal: 25, refWeightG: 100 },
+  { id: 'm4', name: '黑木耳', category: '菇類', unit: '公克(g)', kcal: 35, refWeightG: 100 },
+  { id: 'm5', name: '乾黑木耳', category: '菇類', unit: '公克(g)', kcal: 280, refWeightG: 100 },
+  { id: 'm6', name: '糙米飯', category: '穀物類', unit: '碗', kcal: 250, refWeightG: 200 },
+  { id: 'm7', name: '黑糯米飯', category: '穀物類', unit: '碗', kcal: 270, refWeightG: 200 },
+  { id: 'm8', name: '紫米酒釀', category: '穀物類', unit: '碗', kcal: 200, refWeightG: 200 },
+  { id: 'm9', name: '杏鮑菇', category: '菇類', unit: '公克(g)', kcal: 40, refWeightG: 100 },
+  { id: 'm10', name: '豆干', category: '豆類', unit: '公克(g)', kcal: 150, refWeightG: 100 },
+  { id: 'm11', name: '甜椒', category: '蔬菜類', unit: '公克(g)', kcal: 30, refWeightG: 100 }
+]);
 
 const BASE = process.argv[2] || 'http://localhost:5600';
 const OUT = process.argv[3] || path.join(__dirname, '..', 'docs', 'multi-screenshots-1221');
@@ -73,6 +91,14 @@ const PER_UNIT = { 鯖魚: 200, 豆干: 150, 甜椒: 30 };   // made-up numbers 
       return json({ model: 'mock-vision', latencyMs: 4321, raw: JSON.stringify({ dishes: Object.keys(D) }),
         dishes: b.positions.map(p => ({ no: p.no, name: D[p.no][0], category: D[p.no][1], foodType: D[p.no][1] === 'beverage' ? 'beverage' : 'other',
           cooking: D[p.no][1] === 'beverage' ? null : '蒸', ingredients: D[p.no][2] })) });
+    }
+    if (url.includes('/api/foods/') || url.includes('/api/multi/kcal')){
+      const u = new URL(url);
+      if (u.pathname.endsWith('/api/foods/search')) return json(multiFoods.search(u.searchParams.get('q') || ''));
+      if (u.pathname.endsWith('/api/foods/match')) return json({ exact: multiFoods.exact(JSON.parse(req.postData()).names) });
+      if (u.pathname.endsWith('/api/foods/categories')) return json(multiFoods.categories());
+      if (u.pathname.endsWith('/api/foods/browse')) return json(multiFoods.browse(['category', 'sub', 'detail'].map(k => u.searchParams.get(k)).filter(v => v != null)));
+      if (u.pathname.endsWith('/api/multi/kcal')){ const { httpStatus, ...pl } = multiFoods.kcalFor(JSON.parse(req.postData())); return json(pl, httpStatus); }
     }
     if (url.includes('/api/nutrition')){
       const b = JSON.parse(req.postData());
@@ -150,41 +176,100 @@ const PER_UNIT = { 鯖魚: 200, 豆干: 150, 甜椒: 30 };   // made-up numbers 
   assert.strictEqual((await multi()).dishes[4].leftoverGrams, 30);
   await shot('aid1-leftover-grams');
   await noHScroll('aid1');
-  // rename: related list first, 更多 = all
-  await page.click('[data-act="name"]');
-  await page.waitForSelector('#mNameSheet:not([hidden])');
-  assert.ok(await page.locator('#mNameChoices [data-more]').count() === 1);
-  await page.click('#mNameCancel');
+  /* ----- 食物資料庫（README 第 10 節）----- */
+  const pkRows = () => page.$$eval('.pk .pk-row[data-id] .pk-row-name', els => els.map(e => { const c = e.cloneNode(true); c.querySelectorAll('small').forEach(x => x.remove()); return c.textContent; }));
+  const pkSearch = async q => { await page.fill('#pkInput', q); await page.waitForFunction(() => !/搜尋中/.test(document.querySelector('#pkBody').textContent)); };
+  const unitBtns = () => page.$$eval('.tc-panel .unit-btn', els => els.map(e => e.textContent));
+  // 名稱對的食材：不按改菜名就已確認，單位只剩能換算的
+  assert.strictEqual(await page.locator('.tc-tags .tag.is-on .mk.ok').count(), 1, '鯖魚 auto-confirmed');
+  assert.match(await page.textContent('.ing-stat'), /已確認・魚貝類・每 1 片/);
+  assert.deepStrictEqual(await unitBtns(), ['片', '克']);
+  assert.strictEqual(await page.textContent('[data-act="rename-ing"]'), '名稱不對？改菜名');
+  assert.strictEqual(await page.locator('.tc-rename').count(), 0, 'no whole-dish 改菜名');
+  await page.click('[data-act="rename-ing"]');
+  await page.waitForSelector('.pk #pkInput');
+  assert.match(await page.textContent('.pk-current'), /目前：鯖魚/);
+  await wait(400);   // the sheet slides in
+  await shot('picker-open');
+  await pkSearch('zzqq');
+  assert.deepStrictEqual(await pkRows(), [], 'zzqq: no food rows');
+  assert.strictEqual(await page.locator('.pk .pk-row.is-free').count(), 1, 'zzqq: 直接用我輸入的名稱');
+  assert.strictEqual(await page.locator('.pk [data-act="browse"]').count(), 1, 'zzqq: 用分類找');
+  await shot('picker-zzqq');
+  await pkSearch('黑木耳');
+  assert.deepStrictEqual(await pkRows(), ['黑木耳', '乾黑木耳']);
+  // 用分類找
+  await page.fill('#pkInput', '');
+  await page.click('.pk [data-act="browse"]');
+  await page.waitForSelector('.pk [data-cat="魚貝類"]');
+  await page.click('.pk [data-cat="魚貝類"]');
+  await page.waitForSelector('.pk .pk-row[data-id="m1"]');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.pk', { state: 'detached' });
+  let m = await multi();
+  assert.strictEqual(m.dishes[4].name, '煎鯖魚'); assert.deepStrictEqual(m.dishes[4].ings, ['鯖魚'], 'Esc: nothing changed');
+  assert.ok(!m.corrections.some(c => c.field === 'name'));
   // 其他 → 油鹽糖 on the left only then
   assert.strictEqual(await page.locator('.side-tag').count(), 0);
   await page.click('.tag-other');
   assert.strictEqual(await page.locator('.side-tag').count(), 3);
-  // ＋ 新增菜色 (typed) → selected
+  // ＋ 新增菜色 → the same sheet, pick 高麗菜 (每 1 碗) → selected, units 碗／克
   await page.click('#mAddDishBtn');
-  await page.waitForSelector('#mAddSheet:not([hidden])');
-  await shot('aid1-add-dish');
-  await page.fill('#mAddInput', '高麗菜');
-  await page.click('#mAddTypedBtn');
-  await wait(150);
+  await page.waitForSelector('.pk #pkInput');
+  assert.strictEqual(await page.textContent('.pk-top h2'), '新增菜色');
+  await pkSearch('高麗菜');
+  assert.deepStrictEqual(await pkRows(), ['高麗菜', '高麗菜'], 'same name: both listed, with their basis');
+  await page.click('.pk .pk-row[data-id="m2"]');
+  assert.strictEqual(await page.textContent('#pkBar .pk-btn'), '確認加入「高麗菜」');
+  await shot('picker-add-dish');
+  // 430 px: no sideways scroll, the confirm button is on screen
+  await page.setViewportSize({ width: 430, height: 844 });
+  await noHScroll('picker 430');
+  const bar = await page.locator('#pkBar .pk-btn').boundingBox();
+  assert.ok(bar && bar.y + bar.height <= 844, 'confirm button not cut off');
+  await page.setViewportSize({ width: 390, height: Number(process.argv[4]) || 844 });
+  await page.click('#pkBar .pk-btn');
+  await page.waitForSelector('.pk', { state: 'detached' });
   assert.strictEqual(await page.textContent('.tc-title'), '高麗菜', 'the new dish is selected');
-  assert.strictEqual(await page.textContent('.tc-tags .tag.is-on'), '高麗菜');
+  assert.deepStrictEqual(await unitBtns(), ['碗', '克']);
   await shot('aid1-new-dish');
-  // ＋ 新增食材 (list) in ⑥
+  // ＋ 新增食材 in ⑥: 紫米飯 → not found → 相似 (糙米飯, 黑糯米飯; not 紫米酒釀) → 以「糙米飯」估算
   await marker(6).click();
   await page.click('[data-act="add-ing"]');
-  await page.click('#mAddChoices [data-add="蔥"]');
-  await wait(100);
-  assert.strictEqual(await page.textContent('.tc-tags .tag.is-on'), '蔥');
+  await page.waitForSelector('.pk #pkInput');
+  await pkSearch('紫米飯');
+  assert.match(await page.textContent('#pkBody'), /找不到「紫米飯」/);
+  assert.deepStrictEqual(await pkRows(), ['糙米飯', '黑糯米飯']);
+  await page.click('.pk .pk-row[data-id="m6"]');
+  assert.strictEqual(await page.textContent('#pkBar .pk-btn'), '確認用「糙米飯」估算');
+  await shot('picker-near');
+  await page.click('#pkBar .pk-btn');
+  await page.waitForSelector('.pk', { state: 'detached' });
+  assert.strictEqual(await page.textContent('.tc-tags .tag.is-on'), '紫米飯', 'the name stays the typed one');
+  assert.match(await page.textContent('.ing-stat.est'), /以「糙米飯」估算/);
   assert.strictEqual(await page.locator('[data-act="add-ing"]').count(), 0, 'max 3 ingredients');
-  // remove 蔥 again, then add it back is possible
+  await shot('aid1-estimate');
   await page.click('[data-remove-ing]');
   assert.deepStrictEqual((await multi()).dishes[5].ings, ['番茄', '蛋']);
-  let m = await multi();
+  // 改菜名 in a mixed dish = one ingredient; the dish keeps its name; 克 still converts → amount kept
+  await marker(2).click();
+  await page.click('[data-act="rename-ing"]');
+  await page.waitForSelector('.pk #pkInput');
+  await pkSearch('杏鮑菇');
+  await page.click('.pk .pk-row[data-id="m9"]');
+  await page.click('#pkBar .pk-btn');
+  await page.waitForSelector('.pk', { state: 'detached' });
+  m = await multi();
+  assert.strictEqual(m.dishes[1].name, '豆干炒甜椒'); assert.deepStrictEqual(m.dishes[1].ings, ['杏鮑菇', '甜椒']);
+  await page.waitForFunction(() => /杏鮑菇 60 克/.test(document.querySelector('.tc-sum').textContent) && /36 kcal/.test(document.querySelector('.tc-sum').textContent));
   const addDishC = m.corrections.find(c => c.field === 'dish-add');
-  assert.strictEqual(addDishC.addedAid, 1); assert.strictEqual(addDishC.addedVia, 'typed');
+  assert.strictEqual(addDishC.addedAid, 1); assert.strictEqual(addDishC.addedVia, 'list');
+  assert.strictEqual(addDishC.matchType, 'db'); assert.strictEqual(addDishC.matchVia, 'search'); assert.strictEqual(addDishC.matchQuery, '高麗菜'); assert.strictEqual(addDishC.foodId, 'm2');
   const addIngC = m.corrections.find(c => c.field === 'ingredient-add');
-  assert.strictEqual(addIngC.addedVia, 'list'); assert.strictEqual(addIngC.ingredient, '蔥');
-  assert.ok(m.corrections.some(c => c.field === 'ingredient-remove' && c.ingredient === '蔥'));
+  assert.strictEqual(addIngC.ingredient, '紫米飯'); assert.strictEqual(addIngC.matchType, 'estimate'); assert.strictEqual(addIngC.matchVia, 'near'); assert.strictEqual(addIngC.foodId, 'm6');
+  assert.ok(m.corrections.some(c => c.field === 'ingredient-remove' && c.ingredient === '紫米飯'));
+  const renC = m.corrections.find(c => c.field === 'ingredient-rename');
+  assert.strictEqual(renC.ingredientFrom, '豆干'); assert.strictEqual(renC.ingredient, '杏鮑菇'); assert.strictEqual(renC.foodId, 'm9');
   await page.click('#mEditDoneBtn');
   await screenIs('overview');
   assert.strictEqual(await page.textContent('#mOverviewNextBtn'), '完成');
@@ -300,20 +385,30 @@ const PER_UNIT = { 鯖魚: 200, 豆干: 150, 甜椒: 30 };   // made-up numbers 
   const fish = r1.dishes.find(d => d.no === 5);
   assert.strictEqual(fish.leftoverGrams, 30); assert.strictEqual(fish.leftoverApplied, false, '片 is not grams: only recorded');
   assert.strictEqual(fish.kcal, 300);
-  assert.deepStrictEqual(r1.dishes.find(d => d.no === 7).addedBy, { aid: 1, via: 'typed' });
+  assert.deepStrictEqual(r1.dishes.find(d => d.no === 7).addedBy, { aid: 1, via: 'list', pick: 'search' });
+  const fishIng = fish.ingredients[0];
+  assert.strictEqual(fishIng.foodId, 'm1'); assert.strictEqual(fishIng.matchType, 'db'); assert.strictEqual(fishIng.matchVia, 'auto'); assert.strictEqual(fishIng.kcalSource, 'db');
+  assert.strictEqual(r1.dishes.find(d => d.no === 1).ingredients[0].kcalSource, 'ai-estimate', 'not in the database → AI estimate as before');
   assert.ok(r2.corrections.some(c => c.field === 'ingredient-replace' && c.confirmed && c.aid === 3));
   assert.ok(!r2.corrections.some(c => c.field === 'leftover'), '沒有了 never became 吃完');
   assert.ok(r2.chat.messages.some(x => x.doneIntent));
   assert.deepStrictEqual(r3.dishes.find(d => d.no === 7).addedBy, { aid: 2, via: 'typed' });
+  // 高麗菜 said in Aid 2: the name matches → auto-confirmed, two items share it → the 碗 one (pickPreferred)
+  const cab = r3.dishes.find(d => d.no === 7).ingredients[0];
+  assert.strictEqual(cab.foodId, 'm2'); assert.strictEqual(cab.matchVia, 'auto');
   // CSVs: new columns at the end
   const rec = require('../backend/multi-records');
   const dishCsv = rec.toDishCsv(uploads).split('\r\n');
-  assert.ok(dishCsv[0].endsWith('addedAid,addedVia,editDoneCount,mealDoneAt'));
+  assert.ok(dishCsv[0].endsWith('addedAid,addedVia,editDoneCount,mealDoneAt,ingredientFoodIds,ingredientFoodNames,ingredientMatchTypes,ingredientMatchVia,ingredientKcalSource'));
   const corrCsv = rec.toCorrectionsCsv(uploads);
-  assert.ok(corrCsv.split('\r\n')[0].endsWith('addedAid,addedVia,ingredientFrom,ingredient'));
+  assert.ok(corrCsv.split('\r\n')[0].endsWith('addedAid,addedVia,ingredientFrom,ingredient,matchType,matchVia,matchQuery,foodId'));
+  assert.ok(/dish-add,[^\r\n]*,db,search,高麗菜,m2/.test(corrCsv), 'onConfirm fields in the CSV');
   assert.ok(/ingredient-replace,[^\r\n]*,豆干,杏鮑菇/.test(corrCsv));
   // events
   assert.ok(r1.events.some(e => e.event === 'edit_done'));
+  assert.ok(r1.events.some(e => e.event === 'food_picked' && e.detail.matchType === 'estimate' && e.detail.matchQuery === '紫米飯'));
+  assert.ok(r1.events.some(e => e.event === 'picker_cancelled'));
+  assert.ok(r1.events.some(e => e.event === 'food_auto_matched' && e.detail.foodId === 'm1'));
   assert.ok(r2.events.some(e => e.event === 'ai_draft_failed'));
   assert.ok(r3.events.some(e => e.event === 'dish_added' && e.detail.aid === 2));
 

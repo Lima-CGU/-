@@ -152,6 +152,15 @@ function replacedIn(message, from, to){
 const escRe = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /* ---------- request ---------- */
+// one normalized list → names + amounts stay index-aligned
+function ingLists(list){
+  const ings = (Array.isArray(list) ? list : []).slice(0, 8)
+    .map(i => (typeof i === 'string' ? { name: i } : i && typeof i === 'object' ? i : {}))
+    .map(i => ({ name: typeof i.name === 'string' ? i.name.slice(0, 20) : '', amount: i.amount, unit: i.unit }))
+    .filter(i => i.name);
+  return { ingredients: ings.map(i => i.name),
+    ingAmounts: ings.map(i => (typeof i.amount === 'number' && Number.isFinite(i.amount) ? `${i.amount} ${String(i.unit || '').slice(0, 2)}`.trim() : '')) };
+}
 function parseRequest(b){
   if (!b || typeof b !== 'object') return { error: '缺少內容。' };
   const aid = b.aid === 3 ? 3 : b.aid === 2 ? 2 : null;
@@ -162,9 +171,7 @@ function parseRequest(b){
     no: Number(d.no), name: String(d.name || '').slice(0, 40), category: d.category === 'beverage' ? 'beverage' : 'food',
     amount: typeof d.amount === 'number' ? d.amount : null, unit: typeof d.unit === 'string' ? d.unit.slice(0, 4) : null,
     cooking: typeof d.cooking === 'string' ? d.cooking.slice(0, 6) : null,
-    ingredients: (Array.isArray(d.ingredients) ? d.ingredients : []).slice(0, 8).map(i => String(i && i.name || i || '').slice(0, 20)).filter(Boolean),
-    ingAmounts: (Array.isArray(d.ingredients) ? d.ingredients : []).slice(0, 8).filter(i => i && (i.name || typeof i === 'string'))
-      .map(i => (i && typeof i.amount === 'number' && Number.isFinite(i.amount) ? `${i.amount} ${String(i.unit || '').slice(0, 2)}`.trim() : '')),
+    ...ingLists(d.ingredients),
     leftover: LEFTOVER.includes(d.leftover) ? d.leftover : null,
     salt: typeof d.salt === 'string' ? d.salt.slice(0, 20) : '', sugar: typeof d.sugar === 'string' ? d.sugar.slice(0, 20) : '',
     oil: typeof d.oil === 'string' ? d.oil.slice(0, 20) : '', sweetness: SWEETNESS.includes(d.sweetness) ? d.sweetness : '', plate: typeof d.plate === 'string' ? d.plate.slice(0, 6) : '',
@@ -176,7 +183,7 @@ function parseRequest(b){
   const askedCount = Number.isInteger(b.askedCount) && b.askedCount >= 0 ? b.askedCount : 0;
   // (12/20) the dish the participant selected on the photo / list (optional)
   const selected = Number.isInteger(b.selected) && dishes.some(d => d.no === b.selected) ? b.selected : null;
-  return { aid, message, dishes, history, askedCount, selected };
+  return { aid, message, dishes, history, askedCount, selected, noDoneIntent: b.noDoneIntent === true };
 }
 const LEFT_TEXT = { none: '全吃完', some: '剩一些', half: '剩一半', lots: '剩很多' };
 function describe(d){
@@ -289,7 +296,7 @@ function validate(parsed, req, foodNames = []){
         const hasIng = (x, n) => x && x.ingredients.some(i => i === n);
         if (from && !hasIng(host, from)){ const hs = req.dishes.filter(x => hasIng(x, from)); host = hs.length === 1 ? hs[0] : null; }
         if (!from && host){ const f = host.ingredients.find(i => replacedIn(req.message, i, name)); if (f) from = f; }
-        if (!host) break;
+        if (!host){ dropped.push({ op: o.op, reason: from ? 'from-not-found' : 'no-dish', name, from }); break; }
         if (host.ingredients.some(i => sameFood(i, name) && i !== from)){ dropped.push({ op: o.op, reason: 'already-there', name }); break; }
         if (!fromUser(name)){ dropped.push({ op: o.op, reason: 'not-said', name }); break; }
         const amount = num(o.amount, o.op);
@@ -298,6 +305,7 @@ function validate(parsed, req, foodNames = []){
           if (!clean(req.message).includes(clean(from))){ dropped.push({ op: 'replaceIngredient', reason: 'from-not-said', name, from }); break; }
           ops.push({ op: 'replaceIngredient', no: host.no, from, name, amount: unit ? amount : null, unit });
         } else if (o.op === 'addIngredient') ops.push({ op: 'addIngredient', no: host.no, name, amount: unit ? amount : null, unit });
+        else dropped.push({ op: o.op, reason: 'from-not-found', name, from });
         break;
       }
       case 'removeIngredient': {
@@ -380,7 +388,7 @@ async function chat(body, askAI, { foodNames = [], model = null } = {}){
   const req = parseRequest(body);
   if (req.error) return { httpStatus: 400, error: req.error };
   // 「沒有了／好了／完成」(also a suggestion button): no AI call, never a leftover change — ask to finish
-  if (isDoneIntent(req.message)){
+  if (!req.noDoneIntent && isDoneIntent(req.message)){
     return { httpStatus: 200, reply: DONE_REPLY[req.aid], ops: [], question: null, isClarification: false, suggestions: [], offTopic: false, dropped: [], doneIntent: true, model };
   }
   const parsed = await askAI(buildMessages(req));

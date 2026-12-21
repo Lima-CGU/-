@@ -153,6 +153,13 @@ const aiDraftCols = r => {
     aiDraftTotalSec: numOr(a.totalSec) != null ? a.totalSec : '', aiDraftRetries: numOr(a.retries) != null ? a.retries : '' };
 };
 // (a) one row per dish
+// 舊紀錄沒有這些欄位 → 空白；沒對到的食材在那一段是空的（位置仍保留，好對回食材）
+function ingMatchCols(d){
+  const ings = Array.isArray(d.ingredients) ? d.ingredients.filter(i => i && typeof i === 'object') : [];
+  if (!ings.some(i => 'matchType' in i || 'foodId' in i)) return { ingredientFoodIds: '', ingredientFoodNames: '', ingredientMatchTypes: '', ingredientMatchVia: '', ingredientKcalSource: '' };
+  const col = k => ings.map(i => (i[k] == null ? '' : String(i[k]))).join('、');
+  return { ingredientFoodIds: col('foodId'), ingredientFoodNames: col('foodName'), ingredientMatchTypes: col('matchType'), ingredientMatchVia: col('matchVia'), ingredientKcalSource: col('kcalSource') };
+}
 const DISH_HEAD = [...BASE_HEAD, 'savedAt', 'mealEditSec', 'mealTotalSec', 'aidSwitchCount',
   'dishNo', 'origin', 'onPhoto', 'draftName', 'finalName', 'draftIngredients', 'finalIngredients',
   'draftAmount', 'finalAmount', 'finalAmountNumber', 'finalUnit', 'draftCooking', 'finalCooking',
@@ -161,7 +168,9 @@ const DISH_HEAD = [...BASE_HEAD, 'savedAt', 'mealEditSec', 'mealTotalSec', 'aidS
   // 12/21: AI 即時草稿（論文 Table 3）＋每個食材自己的量
   'aiDraftMode', 'aiDraftModel', 'aiDraftSec', 'aiDraftTotalSec', 'aiDraftRetries', 'draftIngredientAmounts', 'leftoverGrams', 'leftoverApplied',
   // 12/21: 誰新增了這道菜（Aid、打字／點選／語音／對話）、完成修改次數、這一餐按「完成」的時間
-  'addedAid', 'addedVia', 'editDoneCount', 'mealDoneAt'];
+  'addedAid', 'addedVia', 'editDoneCount', 'mealDoneAt',
+  // (12/21 階段 4) 食物資料庫對應，每個食材一段，用「、」連接（同 ingredients 的順序）
+  'ingredientFoodIds', 'ingredientFoodNames', 'ingredientMatchTypes', 'ingredientMatchVia', 'ingredientKcalSource'];
 function toDishCsv(list){
   const rows = [];
   for (const r of list){
@@ -188,6 +197,7 @@ function toDishCsv(list){
         ...aiDraftCols(r), draftIngredientAmounts: d.draft ? ingFull(dr.ingredients) : '',
         leftoverGrams: numOr(d.leftoverGrams) != null ? d.leftoverGrams : '', leftoverApplied: d.leftoverGrams == null ? '' : (d.leftoverApplied ? 1 : 0),
         addedAid: d.addedBy && d.addedBy.aid != null ? d.addedBy.aid : '', addedVia: d.addedBy && d.addedBy.via || '',
+        ...ingMatchCols(d),
         editDoneCount: numOr(r.editDoneCount) != null ? r.editDoneCount : '', mealDoneAt: t.doneAt || '' });
     }
   }
@@ -198,7 +208,9 @@ function toDishCsv(list){
 const CORR_HEAD = [...BASE_HEAD, 'seq', 'startAt', 'at', 'secFromStart', 'aid', 'aidName', 'via', 'dishNo', 'dishDraftName', 'dishName',
   'field', 'from', 'to', 'infoType', 'biasType', 'hidden', 'confirmed', 'taps', 'netZero', 'renameMoreUsed', 'selectedDishNo', 'selectedDishName',
   // 12/21: 新增／替換／刪除食材與菜色 — 哪個 Aid、打字還是點選、換掉的與新的食材
-  'addedAid', 'addedVia', 'ingredientFrom', 'ingredient'];
+  'addedAid', 'addedVia', 'ingredientFrom', 'ingredient',
+  // (12/21 階段 4) 點選的搜尋畫面按確認時：matchType db/estimate/free、via search/near/browse/free、query、foodId
+  'matchType', 'matchVia', 'matchQuery', 'foodId'];
 function toCorrectionsCsv(list){
   const rows = [];
   for (const r of list){
@@ -210,7 +222,8 @@ function toCorrectionsCsv(list){
         infoType: cat.infoType || '', biasType: cat.biasType || '', hidden: c.hidden ? 1 : 0, confirmed: c.confirmed ? 1 : 0,
         taps: c.taps || 1, netZero: c.netZero ? 1 : 0, renameMoreUsed: c.field === 'name' && c.aid === 1 ? (c.moreUsed ? 1 : 0) : '',
         selectedDishNo: c.selectedNo != null ? c.selectedNo : '', selectedDishName: c.selectedName || '',
-        addedAid: c.addedAid != null ? c.addedAid : '', addedVia: c.addedVia || '', ingredientFrom: c.ingredientFrom || '', ingredient: c.ingredient || '' });
+        addedAid: c.addedAid != null ? c.addedAid : '', addedVia: c.addedVia || '', ingredientFrom: c.ingredientFrom || '', ingredient: c.ingredient || '',
+        matchType: c.matchType || '', matchVia: c.matchVia || '', matchQuery: c.matchQuery || '', foodId: c.foodId || '' });
     }
   }
   return toCsv(CORR_HEAD, rows);

@@ -48,7 +48,8 @@
   const SWEET_TO_API = { 無糖: '無糖', 微糖: '微糖(四分之一)', 半糖: '半糖', 全糖: '全糖' };
   const MERGE_MS = 2500;
   const GRAM_STEP = 10;                    // −／＋ in 克 【待研究助理確認】
-  const stepOf = unit => (unit === '克' ? GRAM_STEP : STEP);                   // −／＋ taps on the same field within this time = one correction
+  const GRAM_LIKE = ['克', '毫升'];       // 量的單位（不是「幾個」）
+  const stepOf = unit => (GRAM_LIKE.includes(unit) ? GRAM_STEP : STEP);                   // −／＋ taps on the same field within this time = one correction
 
   /* ---------- URL params (own storage keys; never the three-group keys) ---------- */
   function param(name, key, re, fallback){
@@ -239,25 +240,106 @@
     if (!['ok', 'none', 'needs-count', 'anomaly'].includes(out.status)) nutritionCache.delete(key);
     return out;
   }
+  /* ---------- 食物資料庫（12/21 階段 4，multi/food-picker-ui）：只在伺服器，前端每次查少量 ---------- */
+  const PK = window.FoodPicker || null;
+  async function getJson(url, timeoutMs){
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs || 10000) : null;
+    try {
+      const res = await fetch(url, ctrl ? { signal: ctrl.signal } : {});
+      if (!res.ok) throw new Error('http ' + res.status);
+      return await res.json();
+    } finally { if (timer) clearTimeout(timer); }
+  }
+  const BROWSE_KEYS = ['category', 'sub', 'detail'];
+  const foodsApi = {
+    search: q => getJson(`${BACKEND_URL}/api/foods/search?q=${encodeURIComponent(q)}`),
+    categories: () => getJson(`${BACKEND_URL}/api/foods/categories`),
+    browse: path => getJson(`${BACKEND_URL}/api/foods/browse?` + path.slice(0, 3).map((v, i) => `${BROWSE_KEYS[i]}=${encodeURIComponent(v)}`).join('&'))
+  };
+  const foodLite = f => (f ? { id: String(f.id), name: f.name, category: f.category || '', subCategory: f.subCategory || '', detailCategory: f.detailCategory || '',
+    unit: f.unit, kcal: f.kcal, refWeightG: f.refWeightG == null ? null : f.refWeightG } : null);
+  const basisOf = f => (f && PK ? PK.basisLabel(f) : '');
+  function matchFrom(p){
+    return { matchType: p.matchType, via: p.via, query: String(p.query || '').slice(0, 30), foodId: p.food ? String(p.food.id) : null,
+      foodName: p.food ? p.food.name : null, basisLabel: p.basisLabel || null, at: nowIso() };
+  }
+  // 單位按鈕：對到資料庫 → 只列能換算的（README unitsFor）；沒對到 → 全部
+  const allowedUnits = g => (g && g.food && PK ? (PK.unitsFor(g.food) || INGREDIENT_UNITS) : INGREDIENT_UNITS);
+  const unitOk = g => g.unit == null || allowedUnits(g).includes(g.unit);
+  // 名稱完全相同 → 自動確認（README 5.3：同名多筆用 pickPreferred，不問使用者）；每個食材只試一次
+  async function autoMatch(pairs){
+    const todo = pairs.filter(x => x.g && x.g.name && !x.g.match && !x.g.matchTried);
+    if (!todo.length) return;
+    todo.forEach(x => { x.g.matchTried = true; x.g.matchPending = true; });
+    let exact = {};
+    if (PK){
+      try {
+        const { res, data } = await postJson(`${BACKEND_URL}/api/foods/match`, { names: [...new Set(todo.map(x => x.g.name))] }, 8000);
+        if (res.ok && data && data.exact) exact = data.exact;
+      } catch (e){ /* no match → AI estimate as before */ }
+    }
+    todo.forEach(({ d, g }) => {
+      g.matchPending = false;
+      const pick = !g.match && PK ? PK.pickPreferred(exact[g.name] || []) : null;
+      if (pick){
+        g.food = foodLite(pick);
+        g.match = { matchType: 'db', via: 'auto', query: g.name, foodId: String(pick.id), foodName: pick.name, basisLabel: basisOf(pick), at: nowIso() };
+        if (meal && dishes.includes(d)) logEvent('food_auto_matched', { no: d.no, name: g.name, foodId: String(pick.id) });
+      }
+      updateIngNut(d, g);
+    });
+    renderAll();
+  }
+  const kcalCache = new Map();
+  async function fetchKcal(body){
+    const key = JSON.stringify(body);
+    if (kcalCache.has(key)) return kcalCache.get(key);
+    const p = postJson(`${BACKEND_URL}/api/multi/kcal`, body, 10000).then(({ res, data }) => (res.ok && data ? data : { status: 'failed' })).catch(() => ({ status: 'failed' }));
+    kcalCache.set(key, p);
+    const out = await p;
+    if (out.status === 'failed') kcalCache.delete(key);
+    return out;
+  }
   async function updateIngNut(d, g){
+    if (g.matchPending) return;              // autoMatch calls back when it knows
     const token = (g.nutToken || 0) + 1;
     g.nutToken = token;
+    // 對到資料庫：README 第 9 節第 3 點的算法（後端 /api/multi/kcal，用油沿用三組規則）
+    if (g.food){
+      if (g.amount == null || !unitOk(g)){ g.nut = { status: g.amount == null ? 'no-amount' : 'no-unit', source: 'db', foodId: g.food.id }; renderAll(); return; }
+      g.nut = { status: 'loading' };
+      const r = await fetchKcal({ foodId: g.food.id, amount: g.amount, unit: g.unit,
+        cooking: d.category === 'beverage' || !d.cooking ? null : (COOKING_TO_API[d.cooking] || d.cooking) });
+      if (g.nutToken !== token) return;
+      g.nut = r.status === 'ok'
+        ? { status: 'ok', source: 'db', foodId: g.food.id, total: r.kcal, foodKcal: r.foodKcal, oilKcal: r.oilKcal, servings: r.servings }
+        : { status: r.status || 'failed', source: 'db', foodId: g.food.id };
+      renderAll();
+      return;
+    }
+    // 自己輸入的名稱：沒有熱量資料（README）
+    if (g.match && g.match.matchType === 'free'){ g.nut = { status: 'free' }; renderAll(); return; }
+    // 沒對到資料庫（AI 草稿、語音／對話說的名稱）：沿用原本的 AI 推估
     g.nut = { status: 'loading' };
     let r = await fetchNutrition(ingPayload(d, g));
     if (r.status === 'needs-count') r = await fetchNutrition(ingPayload(d, g, r.countUnit || '個'));
     if (g.nutToken !== token) return;
     g.nut = r.status === 'ok'
-      ? { status: 'ok', perUnitKcal: r.kcal, matchedName: r.matchedName || null, source: r.source || null, match: r.match || null }
-      : { status: r.status || 'failed' };
+      ? { status: 'ok', perUnitKcal: r.kcal, matchedName: r.matchedName || null, source: r.source || null, match: r.match || null, estimate: 'ai' }
+      : { status: r.status || 'failed', estimate: 'ai' };
     renderAll();
   }
   function updateNutrition(d, onlyIng){
-    (onlyIng ? [onlyIng] : d.ingredients).forEach(g => updateIngNut(d, g));
+    const list = onlyIng ? [onlyIng] : d.ingredients;
+    const fresh = list.filter(g => !g.match && !g.matchTried);
+    list.filter(g => !fresh.includes(g)).forEach(g => updateIngNut(d, g));
+    if (fresh.length) autoMatch(fresh.map(g => ({ d, g })));
     renderAll();
   }
   // 吃了多少：四個選項，或「剩下 __ 克」（只有所有食材都用克、都有量時才能扣，否則只記錄）
   function gramsTotal(d){
-    if (!d.ingredients.length || d.ingredients.some(g => g.unit !== '克' || g.amount == null)) return null;
+    if (!d.ingredients.length || d.ingredients.some(g => g.unit !== '克' || g.amount == null)) return null;   // 毫升 is not 克
     return d.ingredients.reduce((a, g) => a + g.amount, 0);
   }
   function eatenShare(d){
@@ -268,9 +350,10 @@
     const l = LEFTOVER.find(x => x.key === d.leftover); return l ? l.eaten : 1;
   }
   const leftoverApplied = d => d.leftoverGrams == null || gramsTotal(d) != null;
-  const ingKcal = g => (g.nut && g.nut.status === 'ok' && g.amount != null ? g.nut.perUnitKcal * (g.unit === '克' ? 1 : g.amount) : null);
+  const ingKcal = g => (!g.nut || g.nut.status !== 'ok' ? null : g.nut.total != null ? g.nut.total
+    : g.amount != null ? g.nut.perUnitKcal * (g.unit === '克' ? 1 : g.amount) : null);
   function kcalInfo(d){
-    const loading = d.ingredients.some(g => g.nut && g.nut.status === 'loading');
+    const loading = d.ingredients.some(g => g.matchPending || (g.nut && g.nut.status === 'loading'));
     const known = d.ingredients.map(ingKcal).filter(v => v != null);
     return { loading, kcal: known.length ? Math.round(known.reduce((a, b) => a + b, 0) * eatenShare(d)) : null,
       missing: d.ingredients.length - known.length };
@@ -379,7 +462,7 @@
         attempt.ok = true;
         attempt.sec = Math.round((performance.now() - t0) / 100) / 10;
         attempt.serverMs = typeof data.latencyMs === 'number' ? data.latencyMs : null;
-        Object.assign(ad, { model: data.model || null, raw: typeof data.raw === 'string' ? data.raw : '', sec: attempt.sec,
+        Object.assign(ad, { model: data.model || null, raw: typeof data.raw === 'string' ? data.raw.slice(0, 4500) : '', sec: attempt.sec,
           retries: ad.attempts.length - 1, doneAt: nowIso() });
         ad.totalSec = sec(ad.startedAt, ad.doneAt);
         setDraft(data.dishes, data);
@@ -632,13 +715,12 @@
     if (tab == null || (tab.startsWith('ing:') && !d.ingredients[Number(tab.slice(4))])) tab = d.ingredients.length ? 'ing:0' : (d.category === 'beverage' ? 'sweet' : 'cooking');
     // keep what is being typed in 「剩下 __ 克」 when the card re-renders (e.g. a calorie answer arrives)
     const typing = document.activeElement && document.activeElement.id === 'mLeftGrams' ? document.activeElement.value : null;
-    const ingTabs = d.ingredients.map((g, i) => `<button type="button" class="tag${tab === 'ing:' + i ? ' is-on' : ''}" data-tab="ing:${i}">${esc(g.name)}</button>`).join('');
+    const ingTabs = d.ingredients.map((g, i) => `<button type="button" class="tag${tab === 'ing:' + i ? ' is-on' : ''}" data-tab="ing:${i}" aria-label="${esc(g.name)}，${g.food ? '已確認' : '還沒確認'}">${esc(g.name)}<i class="mk ${g.food ? 'ok' : 'no'}" aria-hidden="true"></i></button>`).join('');
     const isOther = tab === 'other' || (tab || '').startsWith('extra:');
     const gramsOk = gramsTotal(d) != null;
     card.innerHTML = `
       <div class="tc-top">
-        <div class="tc-name">${numHtml(d, 'on')}<span class="tc-title">${esc(d.name)}</span>
-          <button type="button" class="tc-btn tc-rename" data-act="name">改菜名</button></div>
+        <div class="tc-name">${numHtml(d, 'on')}<span class="tc-title">${esc(d.name)}</span></div>
         <div class="tc-sum"><span>${esc(amountText(d))}</span>${kcalHtml(d)}</div>
       </div>
       <div class="tc-tags">
@@ -669,9 +751,10 @@
       logEvent('tag_opened', { no: d.no, tab });
       renderTagCard();
     }));
-    card.querySelector('[data-act="name"]').addEventListener('click', () => openNameSheet(d));
+    const renameIng = card.querySelector('[data-act="rename-ing"]');
+    if (renameIng) renameIng.addEventListener('click', () => openPicker('rename', d, Number(renameIng.dataset.i)));
     const addIng = card.querySelector('[data-act="add-ing"]');
-    if (addIng) addIng.addEventListener('click', () => openAddSheet('ingredient', d));
+    if (addIng) addIng.addEventListener('click', () => openPicker('add-ing', d));
     card.querySelectorAll('[data-left]').forEach(b => b.addEventListener('click', () => {
       const before = leftoverText(d);
       const on = d.leftover === b.dataset.left && d.leftoverGrams == null;
@@ -730,7 +813,7 @@
     if ((tab || '').startsWith('ing:')){
       const g = d.ingredients[Number(tab.slice(4))];
       if (!g) return null;
-      return { field: `ingredient:${g.name}`, label: `${g.name} 的量`, value: g.amount, unit: g.unit, units: INGREDIENT_UNITS, min: MIN_AMOUNT, ing: g,
+      return { field: `ingredient:${g.name}`, label: `${g.name} 的量`, value: g.amount, unit: g.unit, units: allowedUnits(g), min: MIN_AMOUNT, ing: g,
         set: (v, u) => { g.amount = v; g.unit = u; } };
     }
     if ((tab || '').startsWith('extra:')){
@@ -753,17 +836,32 @@
     const t = target(d);
     if (!t) return '<p class="tc-hint">這道菜還沒有食材，請按「＋ 新增食材」。</p>';
     const unitFallback = t.unit || null;
-    return `<p class="tc-label">${esc(t.label)}${t.level ? `<span class="level">${esc(t.level)}</span>` : ''}</p>
+    const g = t.ing;
+    const badUnit = g && g.amount != null && !unitOk(g);
+    return `${g ? ingStatusHtml(d, g) : ''}<p class="tc-label">${esc(t.label)}${t.level ? `<span class="level">${esc(t.level)}</span>` : ''}</p>
       <div class="stepper">
         <button type="button" class="step-btn" data-step="-1" aria-label="減少"${t.value == null || t.value <= stepOf(t.unit) + 1e-6 ? ' disabled' : ''}>−</button>
-        <span class="amount">${t.value == null ? '未填' : esc(fmtNum(t.value))}</span>
+        <span class="amount">${t.value == null ? '未填' : esc(fmtNum(t.value))}${badUnit ? `<small> ${esc(g.unit)}</small>` : ''}</span>
         <button type="button" class="step-btn" data-step="1" aria-label="增加"${t.value != null && t.value >= maxOf(t.unit) ? ' disabled' : ''}>＋</button>
       </div>
-      <div class="units">${t.units.map(u => `<button type="button" class="unit-btn${unitFallback === u ? ' is-on' : ''}" data-unit="${u}">${u}</button>`).join('')}</div>
+      <div class="units">${t.units.map(u => `<button type="button" class="unit-btn${unitFallback === u ? ' is-on' : ''}" data-unit="${esc(u)}">${esc(u)}</button>`).join('')}</div>
+      ${badUnit ? `<p class="ing-unit-hint">請改選單位（${esc(t.units.join('、'))}），才能算熱量</p>` : ''}
       <div class="tc-panel-foot">
         ${t.value != null ? '<button type="button" class="clear-btn" data-clear="1">清除數量</button>' : ''}
-        ${t.ing ? `<button type="button" class="clear-btn remove-btn" data-remove-ing="${d.ingredients.indexOf(t.ing)}">拿掉這個食材</button>` : ''}
+        ${t.ing ? `<button type="button" class="clear-btn remove-btn" data-remove-ing="${d.ingredients.indexOf(t.ing)}"${d.ingredients.length <= 1 ? ' disabled' : ''}>拿掉這個食材</button>` : ''}
       </div>`;
+  }
+  // 食材分頁上方：資料庫對應的狀態＋改菜名（README 5.2：已對到 → 較輕的「名稱不對？改菜名」）
+  function ingStatusHtml(d, g){
+    const m = g.match;
+    let stat = '', cls = '';
+    if (g.food && m && m.matchType === 'estimate'){ stat = `以「${g.food.name}」估算・${g.food.category}・${basisOf(g.food)}`; cls = 'est'; }
+    else if (g.food){ stat = `✓ 已確認・${g.food.category}・${basisOf(g.food)}`; cls = 'ok'; }
+    else if (m && m.matchType === 'free'){ stat = '自己輸入，沒有熱量資料'; cls = 'no'; }
+    else if (g.matchPending){ stat = '查詢食物資料庫…'; cls = 'no'; }
+    else { stat = '還沒對到食物資料庫，熱量是推估'; cls = 'no'; }
+    return `<div class="ing-status"><span class="ing-stat ${cls}">${esc(stat)}</span>
+      <button type="button" class="tc-btn${g.food ? '' : ' is-main'}" data-act="rename-ing" data-i="${d.ingredients.indexOf(g)}">${g.food ? '名稱不對？改菜名' : '改菜名'}</button></div>`;
   }
   function step(d, dir){
     const t = target(d);
@@ -784,7 +882,7 @@
     if (!t) return;
     const before = targetText(d, t);
     // never invent a number: no value → only the unit; to / from 克 the old number means nothing → 未填
-    const keep = t.value != null && (u === '克') === (t.unit === '克');
+    const keep = t.value != null && GRAM_LIKE.includes(u) === GRAM_LIKE.includes(t.unit);
     t.set(keep ? t.value : null, u);
     const after = targetText(d, target(d));
     if (addCorrection(d, t.field, before, after, 'tap', { unitOnly: keep }) && t.ing) updateNutrition(d, t.ing);
@@ -800,113 +898,91 @@
     meal.lastActionSeq = null;
     renderAll();
   }
-  const maxOf = unit => (unit === '克' ? 2000 : MAX_AMOUNT);
+  const maxOf = unit => (GRAM_LIKE.includes(unit) ? 2000 : MAX_AMOUNT);
   function targetText(d, t){
     if (t.field.startsWith('ingredient:')){ const g = d.ingredients.find(x => `ingredient:${x.name}` === t.field); return g && g.amount != null ? fmtAmount(g.amount, g.unit) : ''; }
     return d.extras[t.field] && d.extras[t.field].amount != null ? fmtAmount(d.extras[t.field].amount, d.extras[t.field].unit) : '';
   }
 
-  /* 改菜名：清單選擇 (never free text in Aid 1).
-     先只顯示這道菜的相關菜名（multi-config.json meals[].dishes[].related，依盤子位置；目前的菜名排第一個，
-     其餘固定順序、不標示答案），「更多」才展開 nameChoices 全部。 */
-  let nameDish = null, nameMore = false;
-  function nameChoiceList(d, all){
-    const nc = config.nameChoices || [];
-    const full = Array.isArray(nc) ? nc : (nc[d.foodType] || nc.other || []);
-    const rel = d.related;
-    if (!Array.isArray(rel) || !rel.length) return [...new Set([d.name, ...full])]; // no related group → the whole list
-    const list = [...new Set([d.name, ...rel])];
-    return all ? [...new Set([...list, ...full])] : list.slice(0, 8);
-  }
-  function renderNameChoices(){
-    const d = nameDish;
-    if (!d) return;
-    const choices = nameChoiceList(d, nameMore);
-    const hasRel = Array.isArray(d.related) && d.related.length > 0;
-    $('mNameChoices').innerHTML = choices.map(n => `<button type="button" class="unit-btn${n === d.name ? ' is-on' : ''}" data-name="${esc(n)}">${esc(n)}</button>`).join('')
-      + (!nameMore && hasRel ? '<button type="button" class="unit-btn more-btn" data-more="1">更多 ▾</button>' : '');
-    $('mNameChoices').querySelectorAll('[data-name]').forEach(b => b.addEventListener('click', () => {
-      const before = d.name;
-      const moreUsed = nameMore;
-      d.name = b.dataset.name;
-      $('mNameSheet').hidden = true;
-      addCorrection(d, 'name', before, d.name, 'tap', moreUsed ? { moreUsed: true } : undefined);
-      nameDish = null;
-      renderAll();
-    }));
-    const more = $('mNameChoices').querySelector('[data-more]');
-    if (more) more.addEventListener('click', () => {
-      nameMore = true;
-      d.renameMore = true;
-      logEvent('rename_more', { no: d.no });
-      renderNameChoices();
-      $('mNameChoices').scrollIntoView({ block: 'nearest' });
-    });
-  }
-  function openNameSheet(d){
-    nameDish = d;
-    nameMore = false;
-    logEvent('rename_opened', { no: d.no });
-    $('mNameTitle').textContent = `${circled(d.no)} 改菜名`;
-    renderNameChoices();
-    $('mNameSheet').hidden = false;
-  }
-  $('mNameCancel').addEventListener('click', () => { $('mNameSheet').hidden = true; logEvent('rename_cancelled', { no: nameDish && nameDish.no }); nameDish = null; });
-
-  /* 點選模式：＋ 新增菜色（照片下方）／＋ 新增食材（標籤列最後）— 打字或從清單點選（先列常見，「更多」看全部） */
-  let addMode = null, addFor = null, addMore = false;
+  /* 點選模式（12/21 階段 4）：改菜名（只改一個食材）、＋ 新增食材、＋ 新增菜色 — 同一個食物資料庫搜尋畫面
+     （multi/food-picker-ui，README）。名稱完全對得上的食材已自動確認；找不到可用相似項目估算或自己輸入的名稱。 */
   const cleanName = t => String(t || '').replace(/[\u0000-\u001f]/g, '').replace(/\s+/g, '').slice(0, 20);
-  function addList(){
-    const c = config || {};
-    const list = addMode === 'dish' ? (addMore ? c.nameChoices : c.dishCommon) : (addMore ? c.ingredientChoices : c.ingredientCommon);
-    const have = addMode === 'ingredient' && addFor ? addFor.ingredients.map(g => g.name) : [];
-    return (Array.isArray(list) ? list : []).filter(n => !have.includes(n));
+  const isDrinkFood = f => !!f && /飲料|飲品|茶|咖啡|果汁/.test(`${f.category}${f.subCategory}`);
+  let pickerOpen = false;
+  function openPicker(scope, d, i){
+    if (aid !== 1 || !PK || pickerOpen) return;
+    const g = scope === 'rename' && d ? d.ingredients[i] : null;
+    if (scope === 'rename' && !g) return;
+    const free = q => `直接加入我輸入的「${q}」`;
+    const cfg = scope === 'rename' ? { title: '改菜名', currentName: g.name, suggestions: [g.name] }
+      : scope === 'add-ing' ? { title: '加一個食材', currentName: '', emptyCurrent: `加進 ${circled(d.no)} ${d.name}`, suggestions: [], confirmVerb: '加入', freeLabel: free }
+      : { title: '新增菜色', currentName: '', emptyCurrent: '照片上沒有標出的菜，在這裡找', suggestions: [], confirmVerb: '加入', freeLabel: free };
+    pickerOpen = true;
+    meal.lastActionSeq = null;
+    logEvent('picker_opened', { scope, ...(d ? { no: d.no } : {}), ...(g ? { name: g.name } : {}) });
+    const app = $('app');
+    app.setAttribute('aria-hidden', 'true');
+    const done = () => { pickerOpen = false; app.removeAttribute('aria-hidden'); };
+    PK.open({ root: document.body, api: foodsApi, ...cfg,
+      context: { scope, no: d ? d.no : null, index: g ? i : null, name: g ? g.name : null },
+      onCancel: () => { done(); logEvent('picker_cancelled', { scope, ...(d ? { no: d.no } : {}) }); },
+      onConfirm: p => { done(); onPicked(p); } });
   }
-  function renderAddChoices(){
-    $('mAddChoices').innerHTML = addList().map(n => `<button type="button" class="unit-btn" data-add="${esc(n)}">${esc(n)}</button>`).join('')
-      + (!addMore ? '<button type="button" class="unit-btn more-btn" data-more="1">更多 ▾</button>' : '');
-    $('mAddChoices').querySelectorAll('[data-add]').forEach(b => b.addEventListener('click', () => commitAdd(b.dataset.add, 'list')));
-    const more = $('mAddChoices').querySelector('[data-more]');
-    if (more) more.addEventListener('click', () => { addMore = true; logEvent('add_more', { mode: addMode }); renderAddChoices(); });
-  }
-  function openAddSheet(mode, d){
-    if (aid !== 1) return;
-    addMode = mode; addFor = d || null; addMore = false;
-    $('mAddTitle').textContent = mode === 'dish' ? '新增菜色' : `${circled(d.no)} ${d.name}：新增食材`;
-    $('mAddInput').value = '';
-    $('mAddInput').placeholder = mode === 'dish' ? '打字輸入菜名' : '打字輸入食材';
-    renderAddChoices();
-    $('mAddSheet').hidden = false;
-    logEvent('add_opened', { mode, ...(d ? { no: d.no } : {}) });
-  }
-  function closeAddSheet(){ $('mAddSheet').hidden = true; addMode = null; addFor = null; }
-  $('mAddDishBtn').addEventListener('click', () => openAddSheet('dish'));
-  $('mAddCancel').addEventListener('click', () => { logEvent('add_cancelled', { mode: addMode }); closeAddSheet(); });
-  $('mAddTypedBtn').addEventListener('click', () => commitAdd($('mAddInput').value, 'typed'));
-  $('mAddInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing){ e.preventDefault(); commitAdd($('mAddInput').value, 'typed'); } });
-  function commitAdd(raw, via){
-    const name = cleanName(raw);
-    if (!name){ $('mAddInput').focus(); return; }
-    const by = { aid: 1, via, ...(addMore ? { more: true } : {}) };
-    if (addMode === 'ingredient'){
-      const d = addFor;
-      if (!d) return closeAddSheet();
-      if (d.ingredients.some(g => g.name === name)){ toast('已經有這個食材了'); return; }
-      if (d.ingredients.length >= MAX_INGREDIENTS){ toast(`一道菜最多 ${MAX_INGREDIENTS} 樣食材`); return closeAddSheet(); }
-      addIngredient(d, name, null, null, via, by);
+  function onPicked(p){
+    if (!meal) return;
+    const c = p.context || {};
+    const name = cleanName(p.name);
+    if (!name) return;
+    const d = c.no != null ? dishes.find(x => x.no === c.no) : null;
+    const m = matchFrom(p);
+    // what the back-office keeps for every confirm (README 第 6 節): matchType, via, query, foodId
+    const mx = { matchType: m.matchType, matchVia: m.via, matchQuery: m.query, foodId: m.foodId, foodName: m.foodName };
+    logEvent('food_picked', { scope: c.scope, ...(d ? { no: d.no } : {}), name, ...mx });
+    const via = m.matchType === 'free' ? 'typed' : 'list';
+    if (c.scope === 'rename'){
+      const g = d && d.ingredients[c.index];
+      if (!g || g.name !== c.name) return;            // changed meanwhile
+      const single = d.ingredients.length === 1;
+      const beforeIng = ingText(g), beforeDish = d.name, beforeAmt = g.amount != null ? fmtAmount(g.amount, g.unit) : '';
+      g.name = name; g.food = foodLite(p.food); g.match = m; g.matchTried = true; g.matchPending = false;
+      // README 5.4: the new food has no such unit → clear the amount and ask to refill
+      const cleared = g.unit != null && !unitOk(g);
+      if (cleared){ g.amount = null; g.unit = null; }
+      if (single) d.name = name;                       // 單一食物的菜：改這個食材 = 改這道菜（混合菜保留菜名）
+      const extra = { ingredientFrom: c.name, ingredient: name, ...mx, ...(cleared ? { amountCleared: true } : {}) };
+      const corr = single ? addCorrection(d, 'name', beforeDish, d.name, via, extra)
+        : addCorrection(d, 'ingredient-rename', beforeIng, ingText(g), via, extra);
+      if (!corr && cleared) addCorrection(d, `ingredient:${name}`, beforeAmt, '', 'tap', { cleared: true, reason: 'unit', ...mx });
+      meal.lastActionSeq = null;
+      toast(cleared ? '單位不同，份量已清除，請重填'
+        : m.matchType === 'estimate' ? `「${name}」以「${m.foodName}」的熱量估算`
+        : name === c.name ? `「${name}」已確認` : `已改成「${name}」`);
+      updateIngNut(d, g);
+      renderAll();
+      return;
+    }
+    const by = { aid: 1, via, pick: m.via };
+    if (c.scope === 'add-ing'){
+      if (!d) return;
+      if (d.ingredients.some(x => x.name === name)){ toast('已經有這個食材了'); return; }
+      if (d.ingredients.length >= MAX_INGREDIENTS){ toast(`一道菜最多 ${MAX_INGREDIENTS} 樣食材`); return; }
+      addIngredient(d, name, null, null, via, by, mx, p);
       tab = `ing:${d.ingredients.length - 1}`;     // 新增後直接調這個食材的量
     } else {
-      const nd = addDish({ name, category: 'food' }, via, by);
+      const nd = addDish({ name, category: isDrinkFood(p.food) ? 'beverage' : 'food' }, via, by, mx, p);
       selectDish(nd, 'added');
     }
-    closeAddSheet();
     renderAll();
   }
+  $('mAddDishBtn').addEventListener('click', () => openPicker('add-dish'));
   // shared by 點選 and Aid 2 / 3
-  function addIngredient(d, name, amount, unit, via, by, extra){
+  // pick = the food-picker payload (點選); otherwise the name is matched to the database automatically
+  function setPicked(g, pick){ if (pick){ g.food = foodLite(pick.food); g.match = matchFrom(pick); g.matchTried = true; } }
+  function addIngredient(d, name, amount, unit, via, by, extra, pick){
     const before = d.ingredients.map(ingText).join('、');
     const g = { name, amount: amount != null ? amount : null, unit: amount != null && INGREDIENT_UNITS.includes(unit) ? unit : null, origin: 'user', addedBy: by, nut: null };
     if (g.amount != null && !g.unit) g.amount = null;
+    setPicked(g, pick);
     d.ingredients.push(g);
     const c = addCorrection(d, 'ingredient-add', before, d.ingredients.map(ingText).join('、'), via,
       { ingredient: name, addedAid: by.aid, addedVia: by.via, ...(by.more ? { moreUsed: true } : {}), ...(extra || {}) });
@@ -914,7 +990,7 @@
     updateNutrition(d, g);
     return c;
   }
-  function addDish(o, via, by, extra){
+  function addDish(o, via, by, extra, pick){
     const no = dishes.reduce((m, x) => Math.max(m, x.no), 0) + 1;
     const category = o.category === 'beverage' ? 'beverage' : 'food';
     const foodType = FD.guessFoodType(o.name, category);
@@ -924,6 +1000,7 @@
       ingredients: [{ name: o.name, amount: amt, unit: amt != null ? o.unit : null, origin: 'user', addedBy: by, nut: null }],
       leftover: null, leftoverGrams: null, sweetness: null,
       extras: { oil: blankExtra(), salt: blankExtra(), sugar: blankExtra() }, notes: [], draft: null };
+    setPicked(nd.ingredients[0], pick);
     dishes.push(nd);
     const c = addCorrection(nd, 'dish-add', '', `${nd.name}${amt != null ? ' ' + fmtAmount(amt, nd.ingredients[0].unit) : ''}`, via,
       { addedAid: by.aid, addedVia: by.via, ...(by.more ? { moreUsed: true } : {}), ...(extra || {}) });
@@ -964,7 +1041,10 @@
     el.className = `fill-line${cls ? ' ' + cls : ''}`;
     el.innerHTML = cls === 'is-waiting' ? '<span class="dots"><i></i><i></i><i></i></span> 正在填入…' : esc(text);
     $('mFillLog').appendChild(el);
-    $('mFillLog').hidden = aid !== 2;
+    // only the last 3 lines stay on screen (the record keeps every message) — the list must stay visible at 390×700
+    const log = $('mFillLog');
+    while (log.children.length > 3) log.removeChild(log.firstElementChild);
+    log.hidden = aid !== 2;
     requestAnimationFrame(() => { el.scrollIntoView({ block: 'nearest' }); });
     return el;
   }
@@ -1013,10 +1093,11 @@
       return { res, data };
     } finally { if (timer) clearTimeout(timer); }
   }
-  async function askAI(sentAid, text){
+  async function askAI(sentAid, text, noDone){
     const history = meal.messages.filter(m => m.aid === sentAid && !m.failed).slice(-13, -1).map(m => ({ role: m.role === 'ai' ? 'assistant' : 'user', content: m.text }));
     let { res, data } = await postJson(`${BACKEND_URL}/api/multi/chat`, {
-      aid: sentAid, dishes: dishes.map(chatDish), history, message: text, askedCount: meal.askedCount || 0, selected: selectedNo });
+      aid: sentAid, dishes: dishes.map(chatDish), history, message: text, askedCount: meal.askedCount || 0, selected: selectedNo,
+      ...(noDone ? { noDoneIntent: true } : {}) });
     if (res.status === 404){
       ({ res, data } = await postJson(`${BACKEND_URL}/api/chat`, { group: 'C', dishes: dishes.map(legacyDish), selected: selectedNo != null ? { type: 'dish', no: selectedNo } : null, history, message: text }));
       if (!res.ok || !data || typeof data.reply !== 'string') throw new Error('chat failed');
@@ -1040,7 +1121,13 @@
     if (textArg == null) input.value = '';
     input.style.height = 'auto';
     voiceRaw = null;
-    dropPending('new-message');
+    // 「沒有／好」 right after an AI question is an answer to it, not "done" → goes to the AI as usual
+    const lastAi = [...meal.messages].reverse().find(m => m.role === 'ai' && m.aid === aid);
+    const answersQuestion = !!(lastAi && lastAi.isClarification);
+    const doneIntent = !answersQuestion && isDoneIntent(text);
+    // a proposal still waits for 「確認更新」: 「好／可以」 does not drop it — point at the button
+    const pendingHint = doneIntent && aid === 3 && meal.pendingConfirm;
+    if (!pendingHint) dropPending('new-message');
     const sentAid = aid;
     const selAtSend = (() => { const d = dishes.find(x => x.no === selectedNo); return { no: d ? d.no : null, name: d ? d.name : null }; })();
     const userMsg = { role: 'user', aid: sentAid, text, ...(raw !== text ? { textRaw: raw } : {}), ...(heard ? { voiceTranscript: heard } : {}), via, at: nowIso() };
@@ -1050,7 +1137,14 @@
     renderSuggestions([]);
 
     // done intent: answered here, no AI call, no change to the record
-    if (isDoneIntent(text)){
+    if (pendingHint){
+      const aiMsg = { role: 'ai', aid: sentAid, text: '要套用上面的修改，請按「確認更新」；不要的話請按「不用」。', at: nowIso(), endpoint: 'local', pendingHint: true, selAtSend, proposed: [] };
+      meal.messages.push(aiMsg);
+      logEvent('pending_hint', { via });
+      addMessage('ai', aiMsg.text);
+      return;
+    }
+    if (doneIntent){
       const aiMsg = { role: 'ai', aid: sentAid, text: sentAid === 3 ? '要完成修改嗎？' : '沒有要改的話，請按下方「完成修改」。', at: nowIso(), endpoint: 'local', doneIntent: true, selAtSend, proposed: [] };
       meal.messages.push(aiMsg);
       logEvent('done_intent', { via });
@@ -1064,7 +1158,7 @@
     const t0 = performance.now();
     const mealNow = meal;
     try {
-      const data = await askAI(sentAid, text);
+      const data = await askAI(sentAid, text, answersQuestion);
       if (meal !== mealNow) return;     // the meal ended while waiting
       (wait.row || wait).remove();
       if (data.model) meal.aiModel = data.model;
@@ -1120,6 +1214,7 @@
     box.innerHTML = '<div class="quick"><button type="button" class="quick-btn is-main" data-fin="1">完成修改</button><button type="button" class="quick-btn" data-fin="0">繼續修改</button></div>';
     el.appendChild(box);
     box.querySelectorAll('[data-fin]').forEach(b => b.addEventListener('click', () => {
+      if (chatBusy){ toast('AI 還在整理上一句，請稍等一下'); return; }
       box.querySelectorAll('button').forEach(x => { x.disabled = true; x.classList.toggle('is-on', x === b); });
       aiMsg.decision = b.dataset.fin === '1' ? 'finish' : 'continue';
       aiMsg.decidedAt = nowIso();
@@ -1202,7 +1297,7 @@
             note(addCorrection(d, `ingredient:${g.name}`, b, fmtAmount(g.amount, g.unit), via, extra), d, o);
           } break;
           case 'cooking': if (d && d.category !== 'beverage'){ const b = d.cooking || ''; d.cooking = o.cooking; note(addCorrection(d, 'cooking', b, d.cooking, via, extra), d, o); } break;
-          case 'leftover': if (d){ const b = leftoverLabel(d.leftover); d.leftover = o.leftover; note(addCorrection(d, 'leftover', b, leftoverLabel(d.leftover), via, extra), d, o); } break;
+          case 'leftover': if (d){ const b = leftoverText(d); d.leftover = o.leftover; d.leftoverGrams = null; note(addCorrection(d, 'leftover', b, leftoverText(d), via, extra), d, o); } break;
           case 'level': case 'extra': if (d && d.extras[o.field]){
             const e = d.extras[o.field]; const b = extraText(e);
             if (o.op === 'level') e.level = o.level; else { e.amount = o.amount; e.unit = o.unit; }
@@ -1411,6 +1506,10 @@
       amount: null, unit: null, amountText: amountText(d), cooking: d.cooking,
       ingredients: d.ingredients.map(i => ({ name: i.name, amount: i.amount, unit: i.unit, origin: i.origin,
         ...(i.addedBy ? { addedBy: i.addedBy } : {}), kcal: ingKcal(i) != null ? Math.round(ingKcal(i)) : null,
+        // (12/21 階段 4) 食物資料庫對應：matchType db / estimate / free（null = 沒對到，熱量是 AI 推估）、via auto / search / near / browse / free
+        foodId: i.food ? i.food.id : null, foodName: i.food ? i.food.name : null, basisLabel: i.food ? basisOf(i.food) : null,
+        matchType: i.match ? i.match.matchType : null, matchVia: i.match ? i.match.via : null, matchQuery: i.match ? i.match.query : null,
+        kcalSource: i.food ? 'db' : i.match && i.match.matchType === 'free' ? 'none' : 'ai-estimate',
         nutrition: i.nut && i.nut.status !== 'loading' ? i.nut : { status: 'failed' } })),
       sweetness: d.category === 'beverage' ? (d.sweetness || null) : null,
       leftover: d.leftover, leftoverText: leftoverText(d) || null, leftoverGrams: d.leftoverGrams, leftoverApplied: leftoverApplied(d),
