@@ -967,7 +967,7 @@
     if (!d || !from || !to || from === to) return null;
     const before = d.name;
     let after = null, scope = null;
-    if (before.includes(from)){ after = before.split(from).join(to).slice(0, 40); scope = 'dish-follow'; }
+    if (before.includes(from)){ after = before.replace(from, to).slice(0, 40); scope = 'dish-follow'; }   // first match only
     else if (d.ingredients.length === 1){ after = to; scope = 'dish+ingredient'; }
     if (!after || after === before) return null;
     d.name = after; d.nameMatch = null;
@@ -1044,7 +1044,7 @@
       if (single) addCorrection(d, 'name', beforeDish, d.name, via, extra);
       else {
         addCorrection(d, 'ingredient-rename', beforeIng, ingText(g), via, extra);
-        followDishName(d, c.name, name, via, mx);      // 改食材：菜名裡有舊食材名就一起換
+        followDishName(d, c.name, name, via);          // 改食材：菜名裡有舊食材名就一起換（菜名修正不帶食材的資料庫比對資訊）
       }
       logPick({ applied: true, renameScope, changed: name !== c.name, from: c.name, foodIdBefore, foodIdAfter: m.foodId, amountKept: beforeAmt || null, ...(unitBad ? { unitNotConvertible: g.unit } : {}) });
       meal.lastActionSeq = null;
