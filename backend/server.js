@@ -901,6 +901,21 @@ app.post('/api/multi/chat', async (req, res) => {
     res.status(502).json({ error: '對話暫時失敗,請再試一次。' });
   }
 });
+// 多模態版（12/21）AI 即時草稿：只送照片＋固定位置編號，不送任何菜名或標準答案
+app.post('/api/multi/detect', async (req, res) => {
+  if (!OPENAI_API_KEY) {
+    return res.status(500).json({ error: '伺服器還沒設定 OPENAI_API_KEY 環境變數,請先在部署平台設定金鑰。' });
+  }
+  const t0 = Date.now();
+  try {
+    const { httpStatus, ...payload } = await require('./multi-detect')
+      .detect(req.body, (image, prompt) => callOpenAIVision(image, prompt, 1500), { model: OPENAI_MODEL });
+    res.status(httpStatus).json({ ...payload, latencyMs: Date.now() - t0 });
+  } catch (err) {
+    console.error('[multi detect] failed:', err.message);
+    res.status(502).json({ error: '辨識暫時失敗。' });
+  }
+});
 function multiFilters(q){
   return {
     pid: typeof q.pid === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(q.pid) ? q.pid : null,

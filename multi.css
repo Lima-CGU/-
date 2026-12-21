@@ -268,3 +268,9 @@ button{ font: inherit; color: inherit; }
 
 /* 12/20: 總覽頁的編號一律實心（未改＝實心紫、改過＝綠），避免以為可以點；修改畫面不變 */
 .marker-static .num.st-on{ box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+
+/* ---------- 12/21: AI 即時草稿狀態 ---------- */
+.detect-status{ background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 16px; text-align: center; margin-bottom: 10px; }
+.detect-status p{ margin: 0; font-size: 15px; color: var(--ink-soft); }
+.detect-status .detect-fail{ color: #b4471f; font-weight: 700; margin-bottom: 12px; }
+.kcal-part{ font-size: 11px; color: var(--ink-soft); font-weight: 500; }

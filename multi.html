@@ -12,7 +12,7 @@
 <body>
 <!-- PICTAMEAL 多模態版（單一組，12/17 範本）。只從 index.html?study=multi 進入；
      與三組研究（index.html / script.js）完全分開：自己的程式、設定、資料表。
-     每位受試者依固定順序記錄 3 餐：練習餐 → 第 1 餐 → 第 2 餐。AI 草稿是 multi/multi-config.json 的固定草稿。 -->
+     每位受試者依固定順序記錄 3 餐：練習餐 → 第 1 餐 → 第 2 餐。AI 草稿由 AI 即時看照片產生（/api/multi/detect，12/21）。 -->
 <div class="app" id="app">
 
   <!-- A 開始 -->
@@ -47,6 +47,13 @@
     </header>
     <div class="scroll">
       <div class="photo-wrap ov-photo"><div class="photo"><img id="mOverviewImg" alt="這一餐的照片"><div class="overlay" id="mOverviewOverlay"></div></div></div>
+      <div class="detect-status" id="mDetectStatus" hidden>
+        <p id="mDetectLoading"><span class="dots"><i></i><i></i><i></i></span> AI 正在看這張照片…</p>
+        <div id="mDetectFailed" hidden>
+          <p class="detect-fail">AI 辨識失敗，請通知研究人員</p>
+          <button type="button" class="btn btn-primary" id="mDetectRetryBtn">重試</button>
+        </div>
+      </div>
       <div class="saved-total" id="mOverviewTotal"></div>
       <div id="mOverviewList"></div>
     </div>
@@ -71,6 +78,7 @@
       <div class="photo-wrap"><div class="photo" id="mPhoto"><img id="mPhotoImg" alt="餐點照片"><div class="overlay" id="mOverlay"></div></div></div>
       <p class="hint" id="mAid1Hint" hidden>點照片上的數字，選一道菜。</p>
       <div class="extra-dishes" id="mExtraDishes" hidden></div>
+      <div class="fill-log" id="mFillLog" hidden></div>
       <ul class="dish-list" id="mDishList"></ul>
 
       <!-- Aid 1 標籤卡 -->

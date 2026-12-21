@@ -143,12 +143,21 @@ const ingNames = list => (list || []).map(i => (typeof i === 'string' ? i : i &&
 const ingFull = list => (list || []).map(i => (typeof i === 'string' ? i : i && (i.amount != null ? `${i.name} ${i.amount}${i.unit || ''}` : i.name))).filter(Boolean).join('、');
 const extraOut = e => (e && typeof e === 'object' ? e.text || '' : e || '');
 
+// AI 即時草稿 (12/21): 模型、成功那次的秒數、從開始到草稿出現的秒數、重試次數（舊紀錄＝空白）
+const aiDraftCols = r => {
+  const a = r.aiDraft && typeof r.aiDraft === 'object' ? r.aiDraft : null;
+  if (!a) return { aiDraftMode: '', aiDraftModel: '', aiDraftSec: '', aiDraftTotalSec: '', aiDraftRetries: '' };
+  return { aiDraftMode: a.mode || '', aiDraftModel: a.model || '', aiDraftSec: numOr(a.sec) != null ? a.sec : '',
+    aiDraftTotalSec: numOr(a.totalSec) != null ? a.totalSec : '', aiDraftRetries: numOr(a.retries) != null ? a.retries : '' };
+};
 // (a) one row per dish
 const DISH_HEAD = [...BASE_HEAD, 'savedAt', 'mealEditSec', 'mealTotalSec', 'aidSwitchCount',
   'dishNo', 'origin', 'onPhoto', 'draftName', 'finalName', 'draftIngredients', 'finalIngredients',
   'draftAmount', 'finalAmount', 'finalAmountNumber', 'finalUnit', 'draftCooking', 'finalCooking',
   'draftSweetness', 'finalSweetness', 'leftover', 'oil', 'salt', 'sugar', 'plate', 'ratio', 'notes', 'kcal',
-  'aidsUsed', 'correctionCount', 'firstEditAt', 'lastEditAt', 'editSpanSec', 'dwellSec', 'overtime9', 'renameMoreUsed'];
+  'aidsUsed', 'correctionCount', 'firstEditAt', 'lastEditAt', 'editSpanSec', 'dwellSec', 'overtime9', 'renameMoreUsed',
+  // 12/21: AI 即時草稿（論文 Table 3）＋每個食材自己的量
+  'aiDraftMode', 'aiDraftModel', 'aiDraftSec', 'aiDraftTotalSec', 'aiDraftRetries', 'draftIngredientAmounts', 'leftoverGrams', 'leftoverApplied'];
 function toDishCsv(list){
   const rows = [];
   for (const r of list){
@@ -171,7 +180,9 @@ function toDishCsv(list){
         aidsUsed: (d.aidsUsed || []).join('+'),
         correctionCount: (r.corrections || []).filter(c => c.dishNo === d.no && !c.netZero).length,
         firstEditAt: d.firstEditAt || '', lastEditAt: d.lastEditAt || '', editSpanSec: tm.editSpanSec, dwellSec: tm.dwellSec,
-        overtime9: tm.overtime ? '#9 逾時' : '', renameMoreUsed: d.renameMore === undefined ? '' : (d.renameMore ? 1 : 0) });
+        overtime9: tm.overtime ? '#9 逾時' : '', renameMoreUsed: d.renameMore === undefined ? '' : (d.renameMore ? 1 : 0),
+        ...aiDraftCols(r), draftIngredientAmounts: d.draft ? ingFull(dr.ingredients) : '',
+        leftoverGrams: numOr(d.leftoverGrams) != null ? d.leftoverGrams : '', leftoverApplied: d.leftoverGrams == null ? '' : (d.leftoverApplied ? 1 : 0) });
     }
   }
   return toCsv(DISH_HEAD, rows);
