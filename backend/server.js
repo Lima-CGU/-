@@ -949,7 +949,7 @@ multiFoods.init();
 // (review) the teacher's table must not be rebuilt by many small queries: per IP, at most
 // FOODS1000_PER_IP distinct foods1000 items ('f…' ids) in 10 minutes. Past it, NEW foods1000 rows are
 // left out (search keeps working on the public TFND rows; items already shown stay usable).
-const FOODS1000_PER_IP = 400;     // 【待研究助理確認】一間教室共用一個 IP 時可能要調高
+const FOODS1000_PER_IP = 3000;    // 【待研究助理確認】12/21：同一支手機、同一網路 3 位受試者前測，由 400 放寬
 const foodsSeen = new Map();
 function foodsGate(req){
   const now = Date.now(), ip = req.ip || 'unknown';
