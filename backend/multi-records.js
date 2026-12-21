@@ -156,10 +156,12 @@ const aiDraftCols = r => {
 // 舊紀錄沒有這些欄位 → 空白；沒對到的食材在那一段是空的（位置仍保留，好對回食材）
 function ingMatchCols(d){
   const ings = Array.isArray(d.ingredients) ? d.ingredients.filter(i => i && typeof i === 'object') : [];
-  if (!ings.some(i => 'matchType' in i || 'foodId' in i)) return { ingredientFoodIds: '', ingredientFoodNames: '', ingredientMatchTypes: '', ingredientMatchVia: '', ingredientKcalSource: '' };
+  if (!ings.some(i => 'matchType' in i || 'foodId' in i)) return { ingredientFoodIds: '', ingredientFoodNames: '', ingredientMatchTypes: '', ingredientMatchVia: '', ingredientKcalSource: '', ingredientKcalAmounts: '' };
   // a 、 inside a value (database names have them) would add a segment → ， so segments stay one per ingredient
   const col = k => { const v = ings.map(i => (i[k] == null ? '' : String(i[k]).replace(/、/g, '，'))); return v.some(Boolean) ? v.join('、') : ''; };
-  return { ingredientFoodIds: col('foodId'), ingredientFoodNames: col('foodName'), ingredientMatchTypes: col('matchType'), ingredientMatchVia: col('matchVia'), ingredientKcalSource: col('kcalSource') };
+  return { ingredientFoodIds: col('foodId'), ingredientFoodNames: col('foodName'), ingredientMatchTypes: col('matchType'), ingredientMatchVia: col('matchVia'), ingredientKcalSource: col('kcalSource'),
+    // 12/21 前測：熱量實際用的量（例如 1 杯 → 240克，依單位換算表）
+    ingredientKcalAmounts: (() => { const v = ings.map(i => (i.kcalAmount != null && i.kcalUnit ? `${i.kcalAmount}${i.kcalUnit}` : '')); return v.some(Boolean) ? v.join('、') : ''; })() };
 }
 const DISH_HEAD = [...BASE_HEAD, 'savedAt', 'mealEditSec', 'mealTotalSec', 'aidSwitchCount',
   'dishNo', 'origin', 'onPhoto', 'draftName', 'finalName', 'draftIngredients', 'finalIngredients',
@@ -171,7 +173,7 @@ const DISH_HEAD = [...BASE_HEAD, 'savedAt', 'mealEditSec', 'mealTotalSec', 'aidS
   // 12/21: 誰新增了這道菜（Aid、打字／點選／語音／對話）、完成修改次數、這一餐按「完成」的時間
   'addedAid', 'addedVia', 'editDoneCount', 'mealDoneAt',
   // (12/21 階段 4) 食物資料庫對應，每個食材一段，用「、」連接（同 ingredients 的順序）
-  'ingredientFoodIds', 'ingredientFoodNames', 'ingredientMatchTypes', 'ingredientMatchVia', 'ingredientKcalSource'];
+  'ingredientFoodIds', 'ingredientFoodNames', 'ingredientMatchTypes', 'ingredientMatchVia', 'ingredientKcalSource', 'ingredientKcalAmounts'];
 function toDishCsv(list){
   const rows = [];
   for (const r of list){
@@ -211,7 +213,7 @@ const CORR_HEAD = [...BASE_HEAD, 'seq', 'startAt', 'at', 'secFromStart', 'aid', 
   // 12/21: 新增／替換／刪除食材與菜色 — 哪個 Aid、打字還是點選、換掉的與新的食材
   'addedAid', 'addedVia', 'ingredientFrom', 'ingredient',
   // (12/21 階段 4) 點選的搜尋畫面按確認時：matchType db/estimate/free、via search/near/browse/free、query、foodId
-  'matchType', 'matchVia', 'matchQuery', 'foodId'];
+  'matchType', 'matchVia', 'matchQuery', 'foodId', 'renameScope'];
 function toCorrectionsCsv(list){
   const rows = [];
   for (const r of list){
@@ -224,7 +226,9 @@ function toCorrectionsCsv(list){
         taps: c.taps || 1, netZero: c.netZero ? 1 : 0, renameMoreUsed: c.field === 'name' && c.aid === 1 ? (c.moreUsed ? 1 : 0) : '',
         selectedDishNo: c.selectedNo != null ? c.selectedNo : '', selectedDishName: c.selectedName || '',
         addedAid: c.addedAid != null ? c.addedAid : '', addedVia: c.addedVia || '', ingredientFrom: c.ingredientFrom || '', ingredient: c.ingredient || '',
-        matchType: c.matchType || '', matchVia: c.matchVia || '', matchQuery: c.matchQuery || '', foodId: c.foodId || '' });
+        matchType: c.matchType || '', matchVia: c.matchVia || '', matchQuery: c.matchQuery || '', foodId: c.foodId || '',
+        // 改整道菜名 dish ／ 單一食材的菜（菜名和食材一起改）dish+ingredient ／ 改食材 ingredient
+        renameScope: c.renameScope || (c.field === 'ingredient-rename' ? 'ingredient' : '') });
     }
   }
   return toCsv(CORR_HEAD, rows);

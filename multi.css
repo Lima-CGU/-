@@ -337,3 +337,10 @@ button{ font: inherit; color: inherit; }
 .ing-unit-hint{ margin: 6px 0 0; font-size: 13px; color: #8a5a00; text-align: center; }
 .amount small{ font-size: .55em; font-weight: 700; color: var(--ink-soft); }
 .clear-btn[disabled]{ opacity: .4; cursor: default; }
+
+/* 12/21 前測：「改菜名」放在菜名旁邊（受試者一直找不到） */
+.tc-name{ flex-wrap: wrap; }
+.tc-rename{ flex: none; border: 1.5px solid var(--purple); background: #fff; color: var(--purple-deep); border-radius: 999px;
+  padding: 4px 12px; min-height: 34px; font-size: 14px; font-weight: 700; cursor: pointer; margin-left: 2px; }
+.tc-rename:active{ background: var(--purple-soft); }
+.tc-name .tc-title{ flex: 0 1 auto; }

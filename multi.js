@@ -41,7 +41,7 @@
     { key: 'salt', label: '鹽', units: ['匙', '克'] },
     { key: 'sugar', label: '糖', units: ['匙', '克'] }
   ];
-  const INGREDIENT_UNITS = ['克', '份', '個', '片', '顆', '碗', '杯', '隻', '條'];   // 每個食材自己的量（12/21）
+  const INGREDIENT_UNITS = ['克', '份', '個', '片', '顆', '碗', '杯', '隻', '條', '盤', '毫升', '匙'];   // 每個食材自己的量（12/21）
   const COUNT_UNITS = ['個', '顆', '片', '隻', '條'];
   const AIDS = { 1: '點選', 2: '語音打字輸入', 3: '對話' };
   const SWEETNESS = ['無糖', '微糖', '半糖', '全糖'];             // drinks only
@@ -225,7 +225,7 @@
     const body = { name: g.name, category: d.category, foodType: d.category === 'beverage' ? 'beverage' : FD.guessFoodType(g.name, d.category), size: 'M' };
     if (d.cooking) body.cookingMethod = COOKING_TO_API[d.cooking] || d.cooking;
     if (d.category === 'beverage' && d.sweetness) body.sugar = SWEET_TO_API[d.sweetness];
-    if (g.unit === '克' && g.amount != null) body.portionGrams = Math.round(g.amount);
+    if (GRAM_LIKE.includes(g.unit) && g.amount != null) body.portionGrams = Math.round(g.amount);   // 毫升視同克
     else if (COUNT_UNITS.includes(g.unit) || countUnit){ body.count = 1; body.countUnit = countUnit || g.unit; }
     return body;
   }
@@ -264,9 +264,50 @@
     return { matchType: p.matchType, via: p.via, query: String(p.query || '').slice(0, 30), foodId: p.food ? String(p.food.id) : null,
       foodName: p.food ? p.food.name : null, basisLabel: p.basisLabel || null, at: nowIso() };
   }
-  // 單位按鈕：對到資料庫 → 只列能換算的（README unitsFor）；沒對到 → 全部
-  const allowedUnits = g => (g && g.food && PK ? (PK.unitsFor(g.food) || INGREDIENT_UNITS) : INGREDIENT_UNITS);
-  const unitOk = g => g.unit == null || allowedUnits(g).includes(g.unit);
+  /* 單位（12/21 前測修正）：AI 草稿的數量和單位一律保留。對到資料庫的食物：
+     單位按鈕 = 這類食物常用的單位（multi-config.json commonUnits）＋資料庫能換算的單位（README unitsFor）＋目前的單位；
+     熱量：食物自己的單位直接算；其他單位用「單位換算表」（multi-config.json unitConversion）換成克／毫升（毫升視同克）；
+     個、片、顆用資料庫的 refWeightG（每 100 克／毫升的食物沒有一個的重量 → 無法估算）。都不行 → 無法估算，數量照樣保留。 */
+  const PIECE_UNITS = ['個', '片', '顆'];
+  const UNMATCHED_UNITS = ['克', '份', '個', '片', '顆', '碗', '杯', '隻', '條'];
+  const MEASURED_FOOD = { '公克(g)': '克', '毫升(c.c.)': '毫升' };
+  const unitTable = () => (config && config.unitConversion) || {};
+  const commonUnitsFor = (d, g) => {
+    const cu = (config && config.commonUnits) || {};
+    const type = d && d.category === 'beverage' ? 'beverage' : FD.guessFoodType(g ? g.name : '', d ? d.category : 'food');
+    const list = Array.isArray(cu[type]) ? cu[type] : Array.isArray(cu.default) ? cu.default : [];
+    return list.filter(u => typeof u === 'string' && u);
+  };
+  // → { amount, unit, conv } in a unit /api/multi/kcal understands, or null (cannot be converted)
+  function dbAmount(g, amount){
+    const f = g && g.food;
+    const a = amount != null ? amount : g && g.amount;
+    if (!f || !(a > 0) || !g.unit) return null;
+    const own = (PK && PK.unitsFor(f)) || [];
+    if (own.includes(g.unit)) return { amount: a, unit: g.unit, conv: 'own' };
+    const ref = Number(f.refWeightG) > 0 ? Number(f.refWeightG) : null;
+    const measured = MEASURED_FOOD[f.unit] || null;
+    let grams = null, conv = null;
+    if (g.unit === '克' || g.unit === '毫升'){ grams = a; conv = 'g-ml'; }
+    else if (unitTable()[g.unit] && typeof unitTable()[g.unit] === 'object'){
+      const t = unitTable()[g.unit];
+      const per = Number(t.g) > 0 ? Number(t.g) : Number(t.ml) > 0 ? Number(t.ml) : null;
+      if (per){ grams = a * per; conv = 'table'; }
+    } else if (PIECE_UNITS.includes(g.unit) && !measured && ref){ grams = a * ref; conv = 'refWeight'; }
+    if (grams == null) return null;
+    grams = Math.round(grams * 10) / 10;
+    if (measured) return { amount: grams, unit: measured, conv };
+    if (ref) return { amount: grams, unit: '克', conv };
+    return null;
+  }
+  const allowedUnits = (g, d) => {
+    // 沒對到資料庫：沿用原本 9 個單位（AI 推估只看得懂克、個…；盤、毫升、匙只給對到資料庫的食物）
+    if (!g || !g.food || !PK) return g && g.unit && !UNMATCHED_UNITS.includes(g.unit) ? [g.unit, ...UNMATCHED_UNITS] : UNMATCHED_UNITS;
+    const list = [...commonUnitsFor(d, g), ...((PK.unitsFor(g.food)) || [])];
+    if (g.unit) list.unshift(g.unit);
+    return [...new Set(list)];
+  };
+  const unitOk = g => g.unit == null || !g.food || dbAmount(g, 1) != null;
   // 名稱完全相同 → 自動確認（README 5.3：同名多筆用 pickPreferred，不問使用者）；每個食材只試一次
   async function autoMatch(pairs){
     const todo = pairs.filter(x => x.g && x.g.name && !x.g.match && !x.g.matchTried);
@@ -307,14 +348,17 @@
     g.nutToken = token;
     // 對到資料庫：README 第 9 節第 3 點的算法（後端 /api/multi/kcal，用油沿用三組規則）
     if (g.food){
-      if (g.amount == null || !unitOk(g)){ g.nut = { status: g.amount == null ? 'no-amount' : 'no-unit', source: 'db', foodId: g.food.id }; renderAll(); return; }
+      const conv = g.amount == null ? null : dbAmount(g);
+      if (!conv){ g.nut = { status: g.amount == null ? 'no-amount' : 'no-unit', source: 'db', foodId: g.food.id }; renderAll(); return; }
       g.nut = { status: 'loading' };
-      const r = await fetchKcal({ foodId: g.food.id, amount: g.amount, unit: g.unit,
+      const r = await fetchKcal({ foodId: g.food.id, amount: conv.amount, unit: conv.unit,
         cooking: d.category === 'beverage' || !d.cooking ? null : (COOKING_TO_API[d.cooking] || d.cooking) });
       if (g.nutToken !== token) return;
+      // kcalAmount / kcalUnit / unitConv: what the calculation really used (e.g. 1 杯 → 240 克 by the table)
+      const used = { kcalAmount: conv.amount, kcalUnit: conv.unit, unitConv: conv.conv };
       g.nut = r.status === 'ok'
-        ? { status: 'ok', source: 'db', foodId: g.food.id, total: r.kcal, foodKcal: r.foodKcal, oilKcal: r.oilKcal, servings: r.servings }
-        : { status: r.status || 'failed', source: 'db', foodId: g.food.id };
+        ? { status: 'ok', source: 'db', foodId: g.food.id, total: r.kcal, foodKcal: r.foodKcal, oilKcal: r.oilKcal, servings: r.servings, ...used }
+        : { status: r.status || 'failed', source: 'db', foodId: g.food.id, ...used };
       renderAll();
       return;
     }
@@ -351,7 +395,7 @@
   }
   const leftoverApplied = d => d.leftoverGrams == null || gramsTotal(d) != null;
   const ingKcal = g => (!g.nut || g.nut.status !== 'ok' ? null : g.nut.total != null ? g.nut.total
-    : g.amount != null ? g.nut.perUnitKcal * (g.unit === '克' ? 1 : g.amount) : null);
+    : g.amount != null ? g.nut.perUnitKcal * (GRAM_LIKE.includes(g.unit) ? 1 : g.amount) : null);
   function kcalInfo(d){
     const loading = d.ingredients.some(g => g.matchPending || (g.nut && g.nut.status === 'loading'));
     const known = d.ingredients.map(ingKcal).filter(v => v != null);
@@ -720,7 +764,7 @@
     const gramsOk = gramsTotal(d) != null;
     card.innerHTML = `
       <div class="tc-top">
-        <div class="tc-name">${numHtml(d, 'on')}<span class="tc-title">${esc(d.name)}</span></div>
+        <div class="tc-name">${numHtml(d, 'on')}<span class="tc-title">${esc(d.name)}</span><button type="button" class="tc-rename" data-act="rename-dish">改菜名</button></div>
         <div class="tc-sum"><span>${esc(amountText(d))}</span>${kcalHtml(d)}</div>
       </div>
       <div class="tc-tags">
@@ -752,7 +796,9 @@
       renderTagCard();
     }));
     const renameIng = card.querySelector('[data-act="rename-ing"]');
-    if (renameIng) renameIng.addEventListener('click', () => openPicker('rename', d, Number(renameIng.dataset.i)));
+    if (renameIng) renameIng.addEventListener('click', () => openPicker('rename-ing', d, Number(renameIng.dataset.i)));
+    const renameDish = card.querySelector('[data-act="rename-dish"]');
+    if (renameDish) renameDish.addEventListener('click', () => openPicker('rename-dish', d));
     const addIng = card.querySelector('[data-act="add-ing"]');
     if (addIng) addIng.addEventListener('click', () => openPicker('add-ing', d));
     card.querySelectorAll('[data-left]').forEach(b => b.addEventListener('click', () => {
@@ -813,7 +859,7 @@
     if ((tab || '').startsWith('ing:')){
       const g = d.ingredients[Number(tab.slice(4))];
       if (!g) return null;
-      return { field: `ingredient:${g.name}`, label: `${g.name} 的量`, value: g.amount, unit: g.unit, units: allowedUnits(g), min: MIN_AMOUNT, ing: g,
+      return { field: `ingredient:${g.name}`, label: `${g.name} 的量`, value: g.amount, unit: g.unit, units: allowedUnits(g, d), min: MIN_AMOUNT, ing: g,
         set: (v, u) => { g.amount = v; g.unit = u; } };
     }
     if ((tab || '').startsWith('extra:')){
@@ -841,11 +887,11 @@
     return `${g ? ingStatusHtml(d, g) : ''}<p class="tc-label">${esc(t.label)}${t.level ? `<span class="level">${esc(t.level)}</span>` : ''}</p>
       <div class="stepper">
         <button type="button" class="step-btn" data-step="-1" aria-label="減少"${t.value == null || t.value <= stepOf(t.unit) + 1e-6 ? ' disabled' : ''}>−</button>
-        <span class="amount">${t.value == null ? '未填' : esc(fmtNum(t.value))}${badUnit ? `<small> ${esc(g.unit)}</small>` : ''}</span>
+        <span class="amount">${t.value == null ? '未填' : esc(fmtNum(t.value))}${badUnit && !t.units.includes(g.unit) ? `<small> ${esc(g.unit)}</small>` : ''}</span>
         <button type="button" class="step-btn" data-step="1" aria-label="增加"${t.value != null && t.value >= maxOf(t.unit) ? ' disabled' : ''}>＋</button>
       </div>
       <div class="units">${t.units.map(u => `<button type="button" class="unit-btn${unitFallback === u ? ' is-on' : ''}" data-unit="${esc(u)}">${esc(u)}</button>`).join('')}</div>
-      ${badUnit ? `<p class="ing-unit-hint">請改選單位（${esc(t.units.join('、'))}），才能算熱量</p>` : ''}
+      ${badUnit ? `<p class="ing-unit-hint">「${esc(g.unit)}」換算不了熱量，可以改選其他單位</p>` : ''}
       <div class="tc-panel-foot">
         ${t.value != null ? '<button type="button" class="clear-btn" data-clear="1">清除數量</button>' : ''}
         ${t.ing ? `<button type="button" class="clear-btn remove-btn" data-remove-ing="${d.ingredients.indexOf(t.ing)}"${d.ingredients.length <= 1 ? ' disabled' : ''}>拿掉這個食材</button>` : ''}
@@ -861,7 +907,7 @@
     else if (g.matchPending){ stat = '查詢食物資料庫…'; cls = 'no'; }
     else { stat = '還沒對到食物資料庫，熱量是推估'; cls = 'no'; }
     return `<div class="ing-status"><span class="ing-stat ${cls}">${esc(stat)}</span>
-      <button type="button" class="tc-btn${g.food ? '' : ' is-main'}" data-act="rename-ing" data-i="${d.ingredients.indexOf(g)}">${g.food ? '名稱不對？改菜名' : '改菜名'}</button></div>`;
+      <button type="button" class="tc-btn${g.food ? '' : ' is-main'}" data-act="rename-ing" data-i="${d.ingredients.indexOf(g)}">${g.food ? '名稱不對？改食材' : '改食材'}</button></div>`;
   }
   function step(d, dir){
     const t = target(d);
@@ -913,21 +959,29 @@
   let pickerOpen = false;
   function openPicker(scope, d, i){
     if (aid !== 1 || !PK || pickerOpen) return;
-    const g = scope === 'rename' && d ? d.ingredients[i] : null;
-    if (scope === 'rename' && !g) return;
+    // 改菜名（菜卡最上面）：只有一樣食材 → 菜名和食材一起改；混合菜 → 只改整道菜名（食材、熱量不變，一定可以用自己輸入的）
+    // 改食材（食材分頁）：只改那一個食材
+    const mode = scope === 'rename-ing' ? 'ingredient' : scope === 'rename-dish' ? (d && d.ingredients.length === 1 ? 'single' : 'dish') : null;
+    if (mode === 'single') i = 0;
+    const g = (mode === 'ingredient' || mode === 'single') && d ? d.ingredients[i] : null;
+    if ((mode === 'ingredient' || mode === 'single') && !g) return;
+    if (mode === 'dish' && !d) return;
     const free = q => `直接加入我輸入的「${q}」`;
-    const cfg = scope === 'rename' ? { title: '改菜名', currentName: g.name, suggestions: [g.name] }
+    const cfg = mode === 'ingredient' ? { title: '改食材', currentName: g.name, suggestions: [g.name] }
+      : mode === 'single' ? { title: '改菜名', currentName: g.name, suggestions: [g.name] }
+      : mode === 'dish' ? { title: '改菜名', currentName: d.name, suggestions: [], freeLabel: q => `直接用我輸入的「${q}」`,
+          freeHint: '只改菜名，食材和熱量不變', dbHint: '只改菜名，食材和熱量不變' }
       : scope === 'add-ing' ? { title: '加一個食材', currentName: '', emptyCurrent: `加進 ${circled(d.no)} ${d.name}`, suggestions: [], confirmVerb: '加入', freeLabel: free }
       : { title: '新增菜色', currentName: '', emptyCurrent: '照片上沒有標出的菜，在這裡找', suggestions: [], confirmVerb: '加入', freeLabel: free };
     pickerOpen = true;
     meal.lastActionSeq = null;
-    logEvent('picker_opened', { scope, ...(d ? { no: d.no } : {}), ...(g ? { name: g.name } : {}) });
+    logEvent('picker_opened', { scope, ...(mode ? { renameScope: mode } : {}), ...(d ? { no: d.no } : {}), ...(g ? { name: g.name } : mode === 'dish' ? { name: d.name } : {}) });
     const app = $('app');
     app.setAttribute('aria-hidden', 'true');
     const done = () => { pickerOpen = false; app.removeAttribute('aria-hidden'); };
     try {
       PK.open({ root: document.body, api: foodsApi, ...cfg,
-        context: { scope, no: d ? d.no : null, index: g ? i : null, name: g ? g.name : null },
+        context: { scope, mode, no: d ? d.no : null, index: g ? i : null, name: g ? g.name : mode === 'dish' ? d.name : null },
         onCancel: () => { done(); logEvent('picker_cancelled', { scope, ...(d ? { no: d.no } : {}) }); },
         onConfirm: p => { done(); onPicked(p); } });
     } catch (e){ done(); toast('搜尋畫面打不開，請再按一次'); }
@@ -944,25 +998,37 @@
     // every confirm leaves one food_picked (also when the name stays — no correction then — or when it is not applied)
     const logPick = more => logEvent('food_picked', { scope: c.scope, ...(d ? { no: d.no } : {}), name, ...mx, ...more });
     const via = m.matchType === 'free' ? 'typed' : 'list';
-    if (c.scope === 'rename'){
+    if (c.mode === 'dish'){
+      // 混合菜：只改整道菜名；食材、份量、熱量都不動
+      if (!d || d.name !== c.name){ logPick({ applied: false, reason: 'changed-meanwhile', renameScope: 'dish' }); return; }
+      const before = d.name;
+      d.name = name;
+      d.nameMatch = { ...mx };
+      if (name !== before) addCorrection(d, 'name', before, name, via, { renameScope: 'dish', ...mx });
+      logPick({ applied: true, renameScope: 'dish', changed: name !== before, from: before });
+      meal.lastActionSeq = null;
+      toast(name === before ? `「${name}」沒有改` : `菜名改成「${name}」`);
+      renderAll();
+      return;
+    }
+    if (c.mode === 'single' || c.mode === 'ingredient'){
       const g = d && d.ingredients[c.index];
       if (!g || g.name !== c.name){ logPick({ applied: false, reason: 'changed-meanwhile' }); return; }
       if (d.ingredients.some((x, k) => k !== c.index && x.name === name)){ logPick({ applied: false, reason: 'duplicate' }); toast('已經有這個食材了'); return; }
       const foodIdBefore = g.food ? g.food.id : null;
-      const single = d.ingredients.length === 1;
+      const single = c.mode === 'single' && d.ingredients.length === 1;
+      const renameScope = single ? 'dish+ingredient' : 'ingredient';
       const beforeIng = ingText(g), beforeDish = d.name, beforeAmt = g.amount != null ? fmtAmount(g.amount, g.unit) : '';
       g.name = name; g.food = foodLite(p.food); g.match = m; g.matchTried = true; g.matchPending = false;
-      // README 5.4: the new food has no such unit → clear the amount and ask to refill
-      const cleared = g.unit != null && !unitOk(g);
-      if (cleared){ g.amount = null; g.unit = null; }
-      if (single) d.name = name;                       // 單一食物的菜：改這個食材 = 改這道菜（混合菜保留菜名）
-      const extra = { ingredientFrom: c.name, ingredient: name, ...mx, ...(cleared ? { amountCleared: true } : {}) };
-      const corr = single ? addCorrection(d, 'name', beforeDish, d.name, via, extra)
-        : addCorrection(d, 'ingredient-rename', beforeIng, ingText(g), via, extra);
-      if (!corr && cleared) addCorrection(d, `ingredient:${name}`, beforeAmt, '', 'tap', { cleared: true, reason: 'unit', ...mx });
-      logPick({ applied: true, changed: name !== c.name, from: c.name, foodIdBefore, foodIdAfter: m.foodId, ...(cleared ? { amountCleared: true, amountBefore: beforeAmt } : {}) });
+      // 12/21 前測：份量（數量＋單位）一律保留；換算不了的單位只是算不出熱量，由使用者自己改單位
+      const unitBad = g.unit != null && !unitOk(g);
+      if (single) d.name = name;                       // 單一食物的菜：改菜名 = 菜名和食材一起改
+      const extra = { ingredientFrom: c.name, ingredient: name, renameScope, ...mx };
+      if (single) addCorrection(d, 'name', beforeDish, d.name, via, extra);
+      else addCorrection(d, 'ingredient-rename', beforeIng, ingText(g), via, extra);
+      logPick({ applied: true, renameScope, changed: name !== c.name, from: c.name, foodIdBefore, foodIdAfter: m.foodId, amountKept: beforeAmt || null, ...(unitBad ? { unitNotConvertible: g.unit } : {}) });
       meal.lastActionSeq = null;
-      toast(cleared ? '單位不同，份量已清除，請重填'
+      toast(unitBad ? `「${g.unit}」換算不了熱量，可以改選其他單位`
         : m.matchType === 'estimate' ? `「${name}」以「${m.foodName}」的熱量估算`
         : name === c.name ? `「${name}」已確認` : `已改成「${name}」`);
       updateIngNut(d, g);
@@ -1299,7 +1365,7 @@
       for (const o of ops || []){
         const d = dishes.find(x => x.no === o.no);
         switch (o.op){
-          case 'rename': if (d){ const b = d.name; d.name = o.name; note(addCorrection(d, 'name', b, d.name, via, extra), d, o); } break;
+          case 'rename': if (d){ const b = d.name; d.name = o.name; d.nameMatch = null; note(addCorrection(d, 'name', b, d.name, via, { ...extra, renameScope: 'dish' }), d, o); } break;
           // 整道菜的量：只有一個食材時改那個食材（多食材的菜後端會先問是哪個食材）
           case 'amount': if (d && d.ingredients.length === 1){
             const g = d.ingredients[0]; const b = g.amount != null ? fmtAmount(g.amount, g.unit) : '';
@@ -1512,6 +1578,7 @@
   function dishRecord(d){
     return {
       no: d.no, name: d.name, category: d.category, foodType: d.foodType, onPhoto: d.onPhoto, origin: d.origin,
+      ...(d.nameMatch ? { nameMatch: d.nameMatch } : {}),
       plate: d.plate || null, ratio: d.ratio || null, ratioParts: d.ratioParts || null,
       amount: null, unit: null, amountText: amountText(d), cooking: d.cooking,
       ingredients: d.ingredients.map(i => ({ name: i.name, amount: i.amount, unit: i.unit, origin: i.origin,
@@ -1520,6 +1587,8 @@
         foodId: i.food ? i.food.id : null, foodName: i.food ? i.food.name : null, basisLabel: i.food ? basisOf(i.food) : null,
         matchType: i.match ? i.match.matchType : null, matchVia: i.match ? i.match.via : null, matchQuery: i.match ? i.match.query : null,
         kcalSource: i.food ? (i.match && i.match.matchType === 'estimate' ? 'db-estimate' : 'db') : i.match && i.match.matchType === 'free' ? 'none' : 'ai-estimate',
+        kcalAmount: i.nut && i.nut.kcalAmount != null ? i.nut.kcalAmount : null, kcalUnit: i.nut && i.nut.kcalUnit ? i.nut.kcalUnit : null,
+        unitConv: i.nut && i.nut.unitConv ? i.nut.unitConv : null,
         nutrition: i.nut && i.nut.status !== 'loading' ? i.nut : { status: 'failed' } })),
       sweetness: d.category === 'beverage' ? (d.sweetness || null) : null,
       leftover: d.leftover, leftoverText: leftoverText(d) || null, leftoverGrams: d.leftoverGrams, leftoverApplied: leftoverApplied(d),

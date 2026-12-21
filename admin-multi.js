@@ -83,7 +83,8 @@
     ratio: '比例', sweetness: '甜度', 'dish-add': '新增菜', 'ingredient-add': '新增食材', note: '備註', unit: '單位', taste: '口味', add: '新增' };
   const fieldLabel = f => FIELD_LABEL[f] || (String(f).startsWith('ingredient:') ? `食材份量：${String(f).slice(11)}` : f);
   const VIA = { tap: '點選', voice: '語音', typed: '打字', suggestion: '選項按鈕', button: '按鈕', typing: '打字', list: '從清單點選' };
-  Object.assign(FIELD_LABEL, { 'ingredient-replace': '替換食材', 'ingredient-remove': '拿掉食材' });
+  Object.assign(FIELD_LABEL, { 'ingredient-replace': '替換食材', 'ingredient-remove': '拿掉食材', 'ingredient-rename': '改食材' });
+  const RENAME_SCOPE = { dish: '改整道菜名', 'dish+ingredient': '菜名和食材一起改', ingredient: '只改食材' };
   let detailToken = 0;
   async function openDetail(id){
     const box = $('detail');
@@ -108,7 +109,7 @@
         ${r.aiDraft && r.aiDraft.raw ? `<details class="mm-raw"><summary>AI 草稿原文</summary><pre style="white-space:pre-wrap;word-break:break-all;font-size:12px">${esc(r.aiDraft.raw)}</pre></details>` : ''}
         <div class="mm-scroll"><table class="mm-table"><thead><tr><th>#</th><th>時間</th><th>開始後(秒)</th><th>Aid</th><th>方式</th><th>菜</th><th>欄位</th><th>改前 → 改後</th><th>資訊類型</th><th>偏誤類別</th></tr></thead><tbody>
         ${(r.corrections || []).map(c => `<tr><td>${num(c.seq)}</td><td>${clock(c.at)}</td><td>${num(c.t)}</td><td>${esc(AID[c.aid] || '')}</td><td>${esc(VIA[c.via || c.method] || c.via || c.method || '')}${c.confirmed ? '（確認後）' : ''}${c.taps > 1 ? `（連點 ${c.taps} 次）` : ''}</td>
-          <td>${c.dishNo == null ? '' : num(c.dishNo)} ${esc(c.dishName)}${c.dishDraftName && c.dishDraftName !== c.dishName ? `<br><small>草稿：${esc(c.dishDraftName)}</small>` : ''}</td><td>${esc(fieldLabel(c.field))}</td>
+          <td>${c.dishNo == null ? '' : num(c.dishNo)} ${esc(c.dishName)}${c.dishDraftName && c.dishDraftName !== c.dishName ? `<br><small>草稿：${esc(c.dishDraftName)}</small>` : ''}</td><td>${esc(fieldLabel(c.field))}${RENAME_SCOPE[c.renameScope] ? `<br><small>${RENAME_SCOPE[c.renameScope]}</small>` : ''}</td>
           <td>${esc(c.from || '（無）')}<span class="mm-arrow">→</span>${esc(c.to || '（無）')}${c.netZero ? '（改回原值）' : ''}</td>
           <td>${esc(c.infoType || '')}</td><td>${esc(c.biasType || '')}</td></tr>`).join('') || '<tr><td colspan="10">沒有修正</td></tr>'}
         </tbody></table></div>
