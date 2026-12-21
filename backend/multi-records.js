@@ -157,7 +157,8 @@ const aiDraftCols = r => {
 function ingMatchCols(d){
   const ings = Array.isArray(d.ingredients) ? d.ingredients.filter(i => i && typeof i === 'object') : [];
   if (!ings.some(i => 'matchType' in i || 'foodId' in i)) return { ingredientFoodIds: '', ingredientFoodNames: '', ingredientMatchTypes: '', ingredientMatchVia: '', ingredientKcalSource: '' };
-  const col = k => ings.map(i => (i[k] == null ? '' : String(i[k]))).join('、');
+  // a 、 inside a value (database names have them) would add a segment → ， so segments stay one per ingredient
+  const col = k => { const v = ings.map(i => (i[k] == null ? '' : String(i[k]).replace(/、/g, '，'))); return v.some(Boolean) ? v.join('、') : ''; };
   return { ingredientFoodIds: col('foodId'), ingredientFoodNames: col('foodName'), ingredientMatchTypes: col('matchType'), ingredientMatchVia: col('matchVia'), ingredientKcalSource: col('kcalSource') };
 }
 const DISH_HEAD = [...BASE_HEAD, 'savedAt', 'mealEditSec', 'mealTotalSec', 'aidSwitchCount',

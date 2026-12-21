@@ -264,7 +264,7 @@
     var sel = st.sel && idEq(st.sel.id, f.id);
     if (API && via !== 'browse' && at == null) { var qq = squash(st.query), ii = squash(f.name).indexOf(qq); if (qq && ii >= 0) { at = ii; span = qq.length; } }
     var nm = (span ? highlight(f.name, at, span) : esc(f.name)) + (f.alias ? '<small class="pk-alias">（又稱 ' + esc(f.alias) + '）</small>' : '');
-    return '<li><button type="button" class="pk-row' + (sel ? ' is-sel' : '') + '" data-id="' + f.id + '" data-via="' + via + '" aria-pressed="' + (sel ? 'true' : 'false') + '">' +
+    return '<li><button type="button" class="pk-row' + (sel ? ' is-sel' : '') + '" data-id="' + esc(f.id) + '" data-via="' + via + '" aria-pressed="' + (sel ? 'true' : 'false') + '">' +
       '<span><span class="pk-row-name">' + nm + '</span><span class="pk-row-meta">' + esc(metaLine(f)) + '</span></span>' +
       '<span class="pk-row-check">' + ICON_CHECK + '</span></button></li>';
   }

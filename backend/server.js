@@ -903,7 +903,7 @@ function perMinuteLimit(limit){
 }
 const multiDetectLimit = perMinuteLimit(60);
 const multiChatLimit = perMinuteLimit(200);
-const multiFoodsLimit = perMinuteLimit(600);
+const multiFoodsLimit = perMinuteLimit(300);
 app.post('/api/multi/chat', multiChatLimit, async (req, res) => {
   if (!OPENAI_API_KEY) {
     return res.status(500).json({ error: '伺服器還沒設定 OPENAI_API_KEY 環境變數,請先在部署平台設定金鑰。' });
@@ -946,13 +946,36 @@ app.post('/api/multi/detect', multiDetectLimit, async (req, res) => {
 // 多模態版（12/21 階段 4）食物資料庫：只回一次查詢的少量結果，沒有下載全部的 API（multi-foods.js）
 const multiFoods = require('./multi-foods');
 multiFoods.init();
+// (review) the teacher's table must not be rebuilt by many small queries: per IP, at most
+// FOODS1000_PER_IP distinct foods1000 items ('f…' ids) in 10 minutes. Past it, NEW foods1000 rows are
+// left out (search keeps working on the public TFND rows; items already shown stay usable).
+const FOODS1000_PER_IP = 400;     // 【待研究助理確認】一間教室共用一個 IP 時可能要調高
+const foodsSeen = new Map();
+function foodsGate(req){
+  const now = Date.now(), ip = req.ip || 'unknown';
+  let e = foodsSeen.get(ip);
+  if (!e || now - e.start > 10 * 60000){ e = { start: now, ids: new Set(), warned: false }; foodsSeen.set(ip, e); }
+  if (foodsSeen.size > 5000) for (const [k, v] of foodsSeen) if (now - v.start > 10 * 60000) foodsSeen.delete(k);
+  return item => {
+    if (!item || typeof item.id !== 'string' || item.id[0] !== 'f' || e.ids.has(item.id)) return true;
+    if (e.ids.size >= FOODS1000_PER_IP){
+      if (!e.warned){ e.warned = true; console.warn('[foods] distinct-item quota reached for one IP'); }
+      return false;
+    }
+    e.ids.add(item.id);
+    return true;
+  };
+}
 app.get('/api/foods/search', multiFoodsLimit, (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q : '';
-  res.json(multiFoods.search(q));
+  const r = multiFoods.search(q), ok = foodsGate(req);
+  res.json({ ...r, items: r.items.filter(ok), near: r.near.filter(ok) });
 });
 app.post('/api/foods/match', multiFoodsLimit, (req, res) => {
   const names = req.body && Array.isArray(req.body.names) ? req.body.names.filter(n => typeof n === 'string') : [];
-  res.json({ exact: multiFoods.exact(names) });
+  const ex = multiFoods.exact(names), ok = foodsGate(req);
+  Object.keys(ex).forEach(k => { ex[k] = ex[k].filter(ok); });
+  res.json({ exact: ex });
 });
 app.get('/api/foods/categories', multiFoodsLimit, (req, res) => res.json(multiFoods.categories()));
 app.get('/api/foods/browse', multiFoodsLimit, (req, res) => {
@@ -960,7 +983,8 @@ app.get('/api/foods/browse', multiFoodsLimit, (req, res) => {
   const path = [str(q.category), str(q.sub), str(q.detail)];
   const n = path.indexOf(null);
   if (!path[0]) return res.status(400).json({ error: '缺少 category。' });
-  res.json(multiFoods.browse(n < 0 ? path : path.slice(0, n)));
+  const v = multiFoods.browse(n < 0 ? path : path.slice(0, n)), ok = foodsGate(req);
+  res.json(v.items ? { ...v, items: v.items.filter(ok) } : v);
 });
 app.post('/api/multi/kcal', multiFoodsLimit, (req, res) => {
   const { httpStatus, ...payload } = multiFoods.kcalFor(req.body);

@@ -882,7 +882,9 @@
     if (!t) return;
     const before = targetText(d, t);
     // never invent a number: no value → only the unit; to / from 克 the old number means nothing → 未填
-    const keep = t.value != null && GRAM_LIKE.includes(u) === GRAM_LIKE.includes(t.unit);
+    // 克 ↔ 毫升 or 克 ↔ 份 …: a different kind of unit → 未填 (never carry a number across)
+    const kind = x => (x === '克' || x === '毫升' ? x : 'count');
+    const keep = t.value != null && kind(u) === kind(t.unit);
     t.set(keep ? t.value : null, u);
     const after = targetText(d, target(d));
     if (addCorrection(d, t.field, before, after, 'tap', { unitOnly: keep }) && t.ing) updateNutrition(d, t.ing);
@@ -923,10 +925,12 @@
     const app = $('app');
     app.setAttribute('aria-hidden', 'true');
     const done = () => { pickerOpen = false; app.removeAttribute('aria-hidden'); };
-    PK.open({ root: document.body, api: foodsApi, ...cfg,
-      context: { scope, no: d ? d.no : null, index: g ? i : null, name: g ? g.name : null },
-      onCancel: () => { done(); logEvent('picker_cancelled', { scope, ...(d ? { no: d.no } : {}) }); },
-      onConfirm: p => { done(); onPicked(p); } });
+    try {
+      PK.open({ root: document.body, api: foodsApi, ...cfg,
+        context: { scope, no: d ? d.no : null, index: g ? i : null, name: g ? g.name : null },
+        onCancel: () => { done(); logEvent('picker_cancelled', { scope, ...(d ? { no: d.no } : {}) }); },
+        onConfirm: p => { done(); onPicked(p); } });
+    } catch (e){ done(); toast('搜尋畫面打不開，請再按一次'); }
   }
   function onPicked(p){
     if (!meal) return;
@@ -937,11 +941,14 @@
     const m = matchFrom(p);
     // what the back-office keeps for every confirm (README 第 6 節): matchType, via, query, foodId
     const mx = { matchType: m.matchType, matchVia: m.via, matchQuery: m.query, foodId: m.foodId, foodName: m.foodName };
-    logEvent('food_picked', { scope: c.scope, ...(d ? { no: d.no } : {}), name, ...mx });
+    // every confirm leaves one food_picked (also when the name stays — no correction then — or when it is not applied)
+    const logPick = more => logEvent('food_picked', { scope: c.scope, ...(d ? { no: d.no } : {}), name, ...mx, ...more });
     const via = m.matchType === 'free' ? 'typed' : 'list';
     if (c.scope === 'rename'){
       const g = d && d.ingredients[c.index];
-      if (!g || g.name !== c.name) return;            // changed meanwhile
+      if (!g || g.name !== c.name){ logPick({ applied: false, reason: 'changed-meanwhile' }); return; }
+      if (d.ingredients.some((x, k) => k !== c.index && x.name === name)){ logPick({ applied: false, reason: 'duplicate' }); toast('已經有這個食材了'); return; }
+      const foodIdBefore = g.food ? g.food.id : null;
       const single = d.ingredients.length === 1;
       const beforeIng = ingText(g), beforeDish = d.name, beforeAmt = g.amount != null ? fmtAmount(g.amount, g.unit) : '';
       g.name = name; g.food = foodLite(p.food); g.match = m; g.matchTried = true; g.matchPending = false;
@@ -953,6 +960,7 @@
       const corr = single ? addCorrection(d, 'name', beforeDish, d.name, via, extra)
         : addCorrection(d, 'ingredient-rename', beforeIng, ingText(g), via, extra);
       if (!corr && cleared) addCorrection(d, `ingredient:${name}`, beforeAmt, '', 'tap', { cleared: true, reason: 'unit', ...mx });
+      logPick({ applied: true, changed: name !== c.name, from: c.name, foodIdBefore, foodIdAfter: m.foodId, ...(cleared ? { amountCleared: true, amountBefore: beforeAmt } : {}) });
       meal.lastActionSeq = null;
       toast(cleared ? '單位不同，份量已清除，請重填'
         : m.matchType === 'estimate' ? `「${name}」以「${m.foodName}」的熱量估算`
@@ -963,12 +971,14 @@
     }
     const by = { aid: 1, via, pick: m.via };
     if (c.scope === 'add-ing'){
-      if (!d) return;
-      if (d.ingredients.some(x => x.name === name)){ toast('已經有這個食材了'); return; }
-      if (d.ingredients.length >= MAX_INGREDIENTS){ toast(`一道菜最多 ${MAX_INGREDIENTS} 樣食材`); return; }
+      if (!d){ logPick({ applied: false, reason: 'no-dish' }); return; }
+      if (d.ingredients.some(x => x.name === name)){ logPick({ applied: false, reason: 'duplicate' }); toast('已經有這個食材了'); return; }
+      if (d.ingredients.length >= MAX_INGREDIENTS){ logPick({ applied: false, reason: 'full' }); toast(`一道菜最多 ${MAX_INGREDIENTS} 樣食材`); return; }
+      logPick({ applied: true });
       addIngredient(d, name, null, null, via, by, mx, p);
       tab = `ing:${d.ingredients.length - 1}`;     // 新增後直接調這個食材的量
     } else {
+      logPick({ applied: true });
       const nd = addDish({ name, category: isDrinkFood(p.food) ? 'beverage' : 'food' }, via, by, mx, p);
       selectDish(nd, 'added');
     }
@@ -1509,7 +1519,7 @@
         // (12/21 階段 4) 食物資料庫對應：matchType db / estimate / free（null = 沒對到，熱量是 AI 推估）、via auto / search / near / browse / free
         foodId: i.food ? i.food.id : null, foodName: i.food ? i.food.name : null, basisLabel: i.food ? basisOf(i.food) : null,
         matchType: i.match ? i.match.matchType : null, matchVia: i.match ? i.match.via : null, matchQuery: i.match ? i.match.query : null,
-        kcalSource: i.food ? 'db' : i.match && i.match.matchType === 'free' ? 'none' : 'ai-estimate',
+        kcalSource: i.food ? (i.match && i.match.matchType === 'estimate' ? 'db-estimate' : 'db') : i.match && i.match.matchType === 'free' ? 'none' : 'ai-estimate',
         nutrition: i.nut && i.nut.status !== 'loading' ? i.nut : { status: 'failed' } })),
       sweetness: d.category === 'beverage' ? (d.sweetness || null) : null,
       leftover: d.leftover, leftoverText: leftoverText(d) || null, leftoverGrams: d.leftoverGrams, leftoverApplied: leftoverApplied(d),

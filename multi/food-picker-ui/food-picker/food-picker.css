@@ -24,7 +24,7 @@
 .pk[hidden]{display:none}
 .pk.is-enter{transform:translateY(100%)}
 @media(prefers-reduced-motion:reduce){.pk{transition:none}}
-.pk button,.pk input{font:inherit;color:inherit}
+:where(.pk) button,:where(.pk) input{font:inherit;color:inherit}   /* zero specificity: .pk-btn-primary etc. keep their own colour */
 .pk button{cursor:pointer}
 .pk :focus-visible{outline:3px solid var(--pk-purple);outline-offset:2px}
 .pk mark{background:var(--pk-mark);color:var(--pk-ink);border-radius:3px;padding:0 1px}

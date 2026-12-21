@@ -18,7 +18,7 @@ const path = require('path');
 
 const SEARCH_MAX = 30;
 const NEAR_MAX = 5;
-const BROWSE_MAX = 120;
+const BROWSE_MAX = 60;
 const MATCH_NAMES_MAX = 40;
 const QUERY_MAX = 30;
 const MEASURED = { '公克(g)': '克', '毫升(c.c.)': '毫升' };
@@ -150,7 +150,7 @@ function exact(names){
     const nm = String(n || '').slice(0, QUERY_MAX);
     const q = squash(nm);
     if (!q || res[nm]) return;
-    res[nm] = all.filter(f => f._n === q).sort(cmpId).slice(0, 10).map(f => out(f));
+    res[nm] = all.filter(f => f._n === q).sort(cmpId).slice(0, 5).map(f => out(f));
   });
   return res;
 }
