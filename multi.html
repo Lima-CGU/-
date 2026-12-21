@@ -76,7 +76,10 @@
     </div>
     <div class="draft-body" id="mDraftBody">
       <div class="photo-wrap"><div class="photo" id="mPhoto"><img id="mPhotoImg" alt="餐點照片"><div class="overlay" id="mOverlay"></div></div></div>
-      <p class="hint" id="mAid1Hint" hidden>點照片上的數字，選一道菜。</p>
+      <div class="aid1-row" id="mAid1Hint" hidden>
+        <p class="hint">點照片上的數字，選一道菜。</p>
+        <button type="button" class="chip-btn add-dish-btn" id="mAddDishBtn">＋ 新增菜色</button>
+      </div>
       <div class="extra-dishes" id="mExtraDishes" hidden></div>
       <div class="fill-log" id="mFillLog" hidden></div>
       <ul class="dish-list" id="mDishList"></ul>
@@ -124,6 +127,22 @@
     <div class="units name-choices" id="mNameChoices"></div>
     <div class="sheet-actions">
       <button type="button" class="btn btn-outline" id="mNameCancel">取消</button>
+    </div>
+  </div>
+</div>
+
+<!-- 點選模式：新增菜色／新增食材（打字或從清單點選） -->
+<div class="sheet-backdrop" id="mAddSheet" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="mAddTitle">
+    <h3 id="mAddTitle">新增菜色</h3>
+    <div class="add-type">
+      <input id="mAddInput" type="text" maxlength="20" autocomplete="off" placeholder="打字輸入">
+      <button type="button" class="btn btn-primary" id="mAddTypedBtn">新增</button>
+    </div>
+    <p class="add-or">或從清單點選</p>
+    <div class="units name-choices" id="mAddChoices"></div>
+    <div class="sheet-actions">
+      <button type="button" class="btn btn-outline" id="mAddCancel">取消</button>
     </div>
   </div>
 </div>

@@ -274,3 +274,32 @@ button{ font: inherit; color: inherit; }
 .detect-status p{ margin: 0; font-size: 15px; color: var(--ink-soft); }
 .detect-status .detect-fail{ color: #b4471f; font-weight: 700; margin-bottom: 12px; }
 .kcal-part{ font-size: 11px; color: var(--ink-soft); font-weight: 500; }
+
+/* ---------- 12/21: 點選模式簡化（菜名 → 標籤卡 → 吃了多少）、新增菜色／食材 ---------- */
+.aid1-row{ display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.aid1-row .hint{ margin: 0; text-align: left; flex: 1; min-width: 0; }
+.add-dish-btn{ flex: none; }
+.tagcard{ margin-top: 8px; }
+.tc-top{ gap: 4px; padding-bottom: 8px; }
+.tc-name{ font-size: 19px; }
+.tc-rename{ flex: none; min-height: 40px; padding: 6px 12px; font-size: 14px; }
+.tc-sum{ display: flex; align-items: baseline; gap: 8px; font-size: 14px; color: var(--ink-soft); padding-left: 2px; }
+.tc-sum span{ flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tc-tags .tag-add{ color: var(--purple-deep); border-style: dashed !important; background: #fff; }
+.tc-panel-foot{ display: flex; justify-content: center; gap: 18px; flex-wrap: wrap; }
+.tc-panel-foot .clear-btn{ margin: 6px 0 0; }
+.remove-btn{ color: #b4471f !important; }
+.tc-eat{ margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.tc-eat-q{ margin: 0 0 6px; font-weight: 700; font-size: 15px; }
+.eat-grams{ display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 8px; font-size: 15px; font-weight: 600; color: var(--ink-soft); }
+.eat-grams input{ width: 88px; font: inherit; font-size: 18px; text-align: center; border: 1.5px solid var(--line); border-radius: 10px; padding: 6px; min-height: 44px; }
+.eat-grams.is-on input{ border-color: var(--teal); color: var(--ink); font-weight: 700; }
+.eat-note{ margin: 6px 0 0; font-size: 12px; color: var(--ink-soft); text-align: center; }
+.add-type{ display: flex; gap: 8px; }
+.add-type input{ flex: 1; min-width: 0; font: inherit; font-size: 16px; border: 1.5px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.add-type .btn{ flex: none; padding: 10px 16px; }
+.add-or{ margin: 12px 0 8px; font-size: 13px; color: var(--ink-soft); }
+#mAddChoices{ max-height: 40vh; }
+/* 標籤多（3 食材＋新增＋烹調＋其他）時換行，不要被切到畫面外 */
+.tc-tags{ flex-wrap: wrap; overflow: visible; row-gap: 4px; }
+.tc-tags .tag{ padding: 8px 13px; font-size: 14px; }
