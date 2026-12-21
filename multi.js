@@ -44,6 +44,7 @@
   const INGREDIENT_UNITS = ['克', '份', '個', '片', '顆', '碗', '杯', '隻', '條', '盤', '毫升', '匙'];   // 每個食材自己的量（12/21）
   const COUNT_UNITS = ['個', '顆', '片', '隻', '條'];
   const AIDS = { 1: '點選', 2: '語音打字輸入', 3: '對話' };
+  const UNCLEAR_TEXT = '沒有聽懂要改哪裡，請再說一次（例如：玉米換成青豆、湯只喝一半）。';
   const SWEETNESS = ['無糖', '微糖', '半糖', '全糖'];             // drinks only
   const SWEET_TO_API = { 無糖: '無糖', 微糖: '微糖(四分之一)', 半糖: '半糖', 全糖: '全糖' };
   const MERGE_MS = 2500;
@@ -655,8 +656,9 @@
   // 選定菜之後，輸入框提示改成「說出或打出 ① 炒麵要怎麼改」
   function updateChatPlaceholder(){
     const d = selected();
-    $('mChatInput').placeholder = d ? `說出或打出 ${circled(d.no)} ${d.name}要怎麼改`
-      : aid === 2 ? '說出或打出食物與份量，例如：白飯只吃半碗' : '跟 AI 說哪裡要改';
+    // 例子只用三餐都沒有的食物（不能提示答案）
+    $('mChatInput').placeholder = d ? `說出或打出 ${circled(d.no)} ${d.name}要怎麼改${aid === 2 ? '，例如：改菜名、換食材、改份量' : ''}`
+      : aid === 2 ? '說出或打出要改什麼，例如：玉米換成青豆、湯只喝一半' : '跟 AI 說哪裡要改';
     $('mChatInput').rows = $('mChatInput').placeholder.length > 15 ? 2 : 1;   // a long placeholder is never cut off
   }
   function renderDraft(){
@@ -958,6 +960,19 @@
      （multi/food-picker-ui，README）。名稱完全對得上的食材已自動確認；找不到可用相似項目估算或自己輸入的名稱。 */
   const cleanName = t => String(t || '').replace(/[\u0000-\u001f]/g, '').replace(/\s+/g, '').slice(0, 20);
   const isDrinkFood = f => !!f && /飲料|飲品|茶|咖啡|果汁/.test(`${f.category}${f.subCategory}`);
+  /* 換食材／改食材時菜名跟著改（Aid 1／2／3 同一規則，12/21 前測）：
+     菜名裡有舊食材名 → 那段換成新名（炒泡麵 → 炒烏龍麵、苦瓜炒鹹蛋 → 苦瓜炒蛋），記一筆菜名修正 renameScope 'dish-follow'；
+     只有一樣食材、菜名裡沒有舊名 → 菜名改成新食材名（同 PR #36，'dish+ingredient'）；其他情況菜名不動。 */
+  function followDishName(d, from, to, via, extra){
+    if (!d || !from || !to || from === to) return null;
+    const before = d.name;
+    let after = null, scope = null;
+    if (before.includes(from)){ after = before.replace(from, to).slice(0, 40); scope = 'dish-follow'; }   // first match only
+    else if (d.ingredients.length === 1){ after = to; scope = 'dish+ingredient'; }
+    if (!after || after === before) return null;
+    d.name = after; d.nameMatch = null;
+    return addCorrection(d, 'name', before, after, via, { ...(extra || {}), renameScope: scope, dishNameFrom: before, dishNameTo: after, ingredientFrom: from, ingredient: to });
+  }
   let pickerOpen = false;
   function openPicker(scope, d, i){
     if (aid !== 1 || !PK || pickerOpen) return;
@@ -1027,7 +1042,10 @@
       if (single) d.name = name;                       // 單一食物的菜：改菜名 = 菜名和食材一起改
       const extra = { ingredientFrom: c.name, ingredient: name, renameScope, ...mx };
       if (single) addCorrection(d, 'name', beforeDish, d.name, via, extra);
-      else addCorrection(d, 'ingredient-rename', beforeIng, ingText(g), via, extra);
+      else {
+        addCorrection(d, 'ingredient-rename', beforeIng, ingText(g), via, extra);
+        followDishName(d, c.name, name, via);          // 改食材：菜名裡有舊食材名就一起換（菜名修正不帶食材的資料庫比對資訊）
+      }
       logPick({ applied: true, renameScope, changed: name !== c.name, from: c.name, foodIdBefore, foodIdAfter: m.foodId, amountKept: beforeAmt || null, ...(unitBad ? { unitNotConvertible: g.unit } : {}) });
       meal.lastActionSeq = null;
       toast(unitBad ? `「${g.unit}」換算不了熱量，可以改選其他單位`
@@ -1260,7 +1278,7 @@
         aiMsg.text = changes.length ? `已填入：${changes.map(c => c.summary).join('；')}`
           : data.offTopic || data.doneIntent ? data.reply
           : ops.length ? '紀錄裡已經是這樣了，沒有更改。'
-          : (data.reply || '沒有聽懂要改哪裡，請再說一次（例如：白飯只吃半碗）。');
+          : UNCLEAR_TEXT;                       // fixed text: the AI's own wording could carry an example
         aiMsg.applied = changes.map(c => c.seq);
         addFillLine(aiMsg.text, changes.length ? 'is-done' : 'is-info');
       } else {
@@ -1404,11 +1422,14 @@
             if (i < 0 || d.ingredients.some(g => g.name === o.name)) break;
             const old = d.ingredients[i];
             const before = d.ingredients.map(ingText).join('、');
-            const g = { name: o.name, amount: o.amount != null && INGREDIENT_UNITS.includes(o.unit) ? o.amount : null, origin: 'user', addedBy: { aid: opAid, via }, nut: null };
-            g.unit = g.amount != null ? o.unit : null;
+            // 沒說新的量 → 保留舊食材的份量和單位（泡麵 1 份 → 烏龍麵 1 份）
+            const said = o.amount != null && INGREDIENT_UNITS.includes(o.unit);
+            const g = { name: o.name, amount: said ? o.amount : old.amount, unit: said ? o.unit : old.unit, origin: 'user', addedBy: { aid: opAid, via }, nut: null };
+            if (g.amount == null) g.unit = null;
             d.ingredients.splice(i, 1, g);
             note(addCorrection(d, 'ingredient-replace', before, d.ingredients.map(ingText).join('、'), via,
-              { ...extra, ingredientFrom: old.name, ingredient: g.name, addedAid: opAid, addedVia: via }), d, o);
+              { ...extra, ingredientFrom: old.name, ingredient: g.name, addedAid: opAid, addedVia: via, ...(said ? {} : { amountKept: true }) }), d, o);
+            followDishName(d, old.name, g.name, via, extra);   // 菜名裡有舊食材名就一起換（不另外列一行摘要）
             logEvent('ingredient_replaced', { no: d.no, from: old.name, to: g.name, via });
           } break;
           case 'removeIngredient': if (d){
@@ -1515,7 +1536,7 @@
       ops.push({ op: 'addDish', name, category: nd.category, amount: n, unit: n ? (m[2] === '塊' ? '個' : m[2]) : null, cooking: null });
     }
     // the old endpoint has none of the multi rules: never show its own words, suggestions or questions
-    return { reply: data.offTopic ? '我只能協助記錄這一餐吃了什麼喔～請告訴我哪裡要修改。' : (ops.length ? '' : '沒有聽懂要改哪裡，請再說一次。'),
+    return { reply: data.offTopic ? '我只能協助記錄這一餐吃了什麼喔～請告訴我哪裡要修改。' : (ops.length ? '' : UNCLEAR_TEXT),
       ops: data.offTopic ? [] : ops, question: null, offTopic: !!data.offTopic, suggestions: [], dropped: [] };
   }
   const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
