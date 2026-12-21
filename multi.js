@@ -458,6 +458,22 @@
     show('draft');
     renderDraft();
   }
+  // 「完成修改」（三個修改畫面最下方，或對話裡「要完成修改嗎？」→ 完成修改）→ 回到總覽，再按「完成」存檔
+  function editDone(how){
+    if (chatBusy){ toast('AI 還在整理上一句，請稍等一下'); return; }
+    stopVoice();
+    stopDwell();
+    dropPending('edit-done');
+    const at = nowIso();
+    meal.editDone.push({ at, t: sec(meal.times.startedAt, at), aid, how });
+    logEvent('edit_done', { how, corrections: meal.corrections.length });
+    openOverview();
+  }
+  $('mEditDoneBtn').addEventListener('click', () => editDone('button'));
+  $('mNextMealBtn').addEventListener('click', () => {
+    if (!session || session.next >= config.meals.length){ finishSession(); return; }
+    startMeal();
+  });
   $('mBackOverviewBtn').addEventListener('click', () => {
     stopDwell();
     logEvent('back_to_overview');
@@ -489,6 +505,11 @@
     const draft = document.querySelector('[data-screen="draft"]');
     draft.dataset.aid = next || '';
     $('mAidSwitch').hidden = !next;
+    $('mBackOverviewBtn').hidden = !!next;            // 修改中：用最下方的「完成修改」回到總覽
+    $('mEditDoneBtn').hidden = !next;
+    $('mAidHint').hidden = !(next === 2 || next === 3);
+    $('mAidHint').textContent = next === 2 ? '說一句，直接填入' : next === 3 ? '和 AI 對話，確認後更新' : '';
+    $('mFillLog').hidden = next !== 2 || !$('mFillLog').children.length;
     document.querySelectorAll('.aid-tab').forEach(t => {
       t.classList.toggle('is-on', Number(t.dataset.aid) === next);
       t.setAttribute('aria-selected', Number(t.dataset.aid) === next ? 'true' : 'false');
@@ -497,10 +518,10 @@
     $('mAidPick').hidden = true;
     $('mAid1Hint').hidden = next !== 1;
     $('mTagCard').hidden = next !== 1 || selectedNo == null;
-    $('mChatLog').hidden = !(next === 2 || next === 3);
+    $('mChatLog').hidden = next !== 3;
     $('mChatFoot').hidden = !(next === 2 || next === 3);
     updateChatPlaceholder();
-    renderSuggestions(next === 2 || next === 3 ? ((meal.suggestions || {})[next] || []) : []);
+    renderSuggestions(next === 3 ? ((meal.suggestions || {})[3] || []) : []);   // 選項按鈕只有對話（Aid 3）
   }
 
   // 選定菜之後，輸入框提示改成「說出或打出 ① 炒麵要怎麼改」
@@ -508,6 +529,7 @@
     const d = selected();
     $('mChatInput').placeholder = d ? `說出或打出 ${circled(d.no)} ${d.name}要怎麼改`
       : aid === 2 ? '說出或打出食物與份量，例如：白飯只吃半碗' : '跟 AI 說哪裡要改';
+    $('mChatInput').rows = $('mChatInput').placeholder.length > 15 ? 2 : 1;   // a long placeholder is never cut off
   }
   function renderDraft(){
     const ov = $('mOverlay');
@@ -515,7 +537,8 @@
     dishes.filter(d => d.onPhoto && d.x != null).forEach(d => {
       const m = document.createElement('button');
       m.type = 'button';
-      m.className = 'marker' + (d.no === selectedNo ? ' is-on' : '') + (d.firstEditAt ? ' is-done' : '');
+      m.className = 'marker' + (d.no === selectedNo && aid ? ' is-on' : '') + (d.firstEditAt ? ' is-done' : '') + (aid ? '' : ' marker-static');
+      if (!aid) m.tabIndex = -1;
       m.style.left = `${d.x}%`;
       m.style.top = `${d.y}%`;
       m.setAttribute('aria-label', `${d.no} ${d.name}`);
@@ -529,7 +552,7 @@
     $('mExtraDishes').querySelectorAll('[data-no]').forEach(b => b.addEventListener('click', () => onMarker(dishes.find(x => x.no === Number(b.dataset.no)), 'list')));
     const list = $('mDishList');
     list.hidden = aid === 1;
-    list.innerHTML = dishes.map(d => `<li class="dish-row${d.no === selectedNo ? ' is-on' : ''}" data-no="${d.no}">
+    list.innerHTML = dishes.map(d => !aid ? draftRowHtml(d) : `<li class="dish-row${d.no === selectedNo ? ' is-on' : ''}" data-no="${d.no}">
       ${numHtml(d)}
       <span class="name">${esc(d.name)}${d.onPhoto ? '' : ' <small>（補充）</small>'}${modTag(d)}
         <small class="ings">${esc(amountText(d))}${d.cooking ? `・${esc(d.cooking)}` : ''}${d.sweetness ? `・${esc(d.sweetness)}` : ''}${leftoverText(d) ? `・${esc(leftoverText(d))}` : ''}${EXTRAS.map(e => extraText(d.extras[e.key]) ? `・${e.label} ${esc(extraText(d.extras[e.key]))}` : '').join('')}${d.plate ? `・盤子${esc(d.plate)}` : ''}</small></span>
@@ -537,6 +560,16 @@
     list.querySelectorAll('.dish-row').forEach(li => li.addEventListener('click', () => { const x = dishes.find(y => y.no === Number(li.dataset.no)); if (x) onMarker(x, 'list'); }));
     updateChatPlaceholder();
     if (aid === 1) renderTagCard();
+  }
+  // 按「修改」之前的清單：每個欄位標「推測」（灰）或「已修改」（綠），跟總覽頁一樣
+  function draftRowHtml(d){
+    const tg = fieldTagger(d);
+    const cook = d.category === 'beverage' ? `甜度 ${esc(d.sweetness || '未填')} ${tg('cook')}` : `烹調 ${esc(d.cooking || '—')} ${tg('cook')}`;
+    return `<li class="dish-row dish-row-draft" data-no="${d.no}">${numHtml(d)}
+      <span class="name">${esc(d.name)}${d.onPhoto ? '' : ' <small>（補充）</small>'}${modTag(d)}
+        <small class="ings">食材 ${esc(amountText(d))} ${tg('ing')}</small>
+        <small class="ings">${cook}・吃了 ${esc(leftoverText(d) || '全吃完')} ${tg('left')}</small></span>
+      ${kcalHtml(d)}</li>`;
   }
   function renderAll(){
     if (!document.querySelector('[data-screen="draft"]').hidden) renderDraft();
@@ -577,7 +610,8 @@
   }
   const selected = () => dishes.find(d => d.no === selectedNo) || null;
   // 編號狀態：正在修改（選定）= 實心紫；改過 = 綠；還沒改（AI 草稿）= 空心
-  const numState = d => (d.no === selectedNo ? 'on' : d.firstEditAt ? 'done' : 'draft');
+  // 按「修改」之前（D 畫面）和總覽一樣：實心紫＝未改、綠＝改過（不可點）
+  const numState = d => (d.no === selectedNo && aid ? 'on' : d.firstEditAt ? 'done' : aid ? 'draft' : 'on');
   const numHtml = (d, st) => `<span class="num st-${st || numState(d)}">${d.no}</span>`;
   const modTag = d => (d.firstEditAt ? ' <small class="mod-tag">已修改</small>' : '');
   // 總覽：每個欄位改過 → 已修改，沒改 → 推測（依這道菜的修正紀錄）
@@ -910,13 +944,28 @@
   });
   $('mSendBtn').addEventListener('click', () => send());
 
+  // Aid 3 only: chat bubbles (the AI's with an avatar)
   function addMessage(role, text, opts = {}){
+    const row = document.createElement('div');
+    row.className = `msg-row msg-row-${role}`;
+    if (role === 'ai') row.innerHTML = '<span class="ai-avatar" aria-hidden="true">AI</span>';
     const el = document.createElement('div');
     el.className = `msg msg-${role}${opts.waiting ? ' is-waiting' : ''}`;
     el.innerHTML = opts.waiting ? '<span class="dots"><i></i><i></i><i></i></span> 正在整理' : esc(text);
-    if (opts.tag) el.insertAdjacentHTML('afterbegin', `<span class="msg-tag">${esc(opts.tag)}</span>`);
-    $('mChatLog').appendChild(el);
-    requestAnimationFrame(() => { el.scrollIntoView({ block: 'end' }); });
+    row.appendChild(el);
+    $('mChatLog').appendChild(row);
+    el.row = row;
+    requestAnimationFrame(() => { row.scrollIntoView({ block: 'end' }); });
+    return el;
+  }
+  // Aid 2 only: one line per sentence above the dish list (「已填入：…」), no bubbles
+  function addFillLine(text, cls){
+    const el = document.createElement('p');
+    el.className = `fill-line${cls ? ' ' + cls : ''}`;
+    el.innerHTML = cls === 'is-waiting' ? '<span class="dots"><i></i><i></i><i></i></span> 正在填入…' : esc(text);
+    $('mFillLog').appendChild(el);
+    $('mFillLog').hidden = aid !== 2;
+    requestAnimationFrame(() => { el.scrollIntoView({ block: 'nearest' }); });
     return el;
   }
   function renderSuggestions(list){
@@ -977,6 +1026,9 @@
     return { ...data, endpoint: 'multi' };
   }
 
+  // 「沒有了／沒了／好了／完成」= 沒有要再修改（不是吃完了）→ 問要不要完成修改；選項按鈕的「沒有了」也一樣
+  const DONE_RE = /^(那就|那|嗯|好的?[，,]?)?(沒有|沒|沒有要(再)?(修)?改的?|不用(再)?(修)?改|不用|不需要|好|完成|完成修改|就這樣|就這些|都對|都正確|正確|可以|結束|ok|okay|done|no|nothing)$/i;
+  const isDoneIntent = t => DONE_RE.test(String(t || '').replace(/[\s。．.!！～~，,、?？]/g, '').replace(/[了啦喔哦呢囉吧耶]+$/, ''));
   async function send(textArg, viaArg){
     if (chatBusy || finishing || !(aid === 2 || aid === 3)) return;
     const raw = (textArg != null ? textArg : input.value).trim();
@@ -993,54 +1045,88 @@
     const selAtSend = (() => { const d = dishes.find(x => x.no === selectedNo); return { no: d ? d.no : null, name: d ? d.name : null }; })();
     const userMsg = { role: 'user', aid: sentAid, text, ...(raw !== text ? { textRaw: raw } : {}), ...(heard ? { voiceTranscript: heard } : {}), via, at: nowIso() };
     meal.messages.push(userMsg);
-    const bubble = addMessage('user', text, { tag: AIDS[sentAid] });
+    const bubble = sentAid === 3 ? addMessage('user', text) : null;
     logEvent('message_submitted', { via, length: text.length, ...(selectedNo != null ? { selectedNo } : {}) });
     renderSuggestions([]);
 
+    // done intent: answered here, no AI call, no change to the record
+    if (isDoneIntent(text)){
+      const aiMsg = { role: 'ai', aid: sentAid, text: sentAid === 3 ? '要完成修改嗎？' : '沒有要改的話，請按下方「完成修改」。', at: nowIso(), endpoint: 'local', doneIntent: true, selAtSend, proposed: [] };
+      meal.messages.push(aiMsg);
+      logEvent('done_intent', { via });
+      if (sentAid === 2) addFillLine(aiMsg.text, 'is-info');
+      else askFinish(addMessage('ai', aiMsg.text), aiMsg);
+      return;
+    }
+
     chatBusy = true; setBusy();
-    const wait = addMessage('ai', '', { waiting: true });
+    const wait = sentAid === 3 ? addMessage('ai', '', { waiting: true }) : addFillLine('', 'is-waiting');
     const t0 = performance.now();
     const mealNow = meal;
     try {
       const data = await askAI(sentAid, text);
       if (meal !== mealNow) return;     // the meal ended while waiting
-      wait.remove();
+      (wait.row || wait).remove();
       if (data.model) meal.aiModel = data.model;
-      const ops = data.offTopic ? [] : data.ops;
+      // the server's homophone fix (「信包辜」→ 杏鮑菇): show and keep the fixed sentence
+      if (typeof data.fixedText === 'string' && data.fixedText && data.fixedText !== text){
+        userMsg.textBeforeHomophone = text; userMsg.text = data.fixedText; userMsg.homophoneFixes = Array.isArray(data.fixes) ? data.fixes.slice(0, 10) : [];
+        text = data.fixedText;
+        if (bubble) bubble.textContent = text;
+        logEvent('homophone_corrected', { fixes: userMsg.homophoneFixes });
+      }
+      const ops = data.offTopic || data.doneIntent ? [] : data.ops;
       const asked = sentAid === 3 && !!data.question;
       if (asked) meal.askedCount = (meal.askedCount || 0) + 1;
       const aiMsg = { role: 'ai', aid: sentAid, text: '', at: nowIso(), latencyMs: Math.round(performance.now() - t0), endpoint: data.endpoint, selAtSend,
-        isClarification: asked, question: asked ? data.question : null, offTopic: !!data.offTopic, proposed: ops, dropped: data.dropped || [] };
+        isClarification: asked, question: asked ? data.question : null, offTopic: !!data.offTopic, proposed: ops, dropped: data.dropped || [],
+        ...(data.doneIntent ? { doneIntent: true } : {}) };
       meal.messages.push(aiMsg);
       if (sentAid === 2){
-        // Aid 2: fills in at once, never asks back
+        // Aid 2: fills in at once, never asks back — one line 「已填入：…」
         const changes = applyOps(ops, via, { aid: 2, text, sel: selAtSend });
         aiMsg.text = changes.length ? `已填入：${changes.map(c => c.summary).join('；')}`
-          : data.offTopic ? data.reply
+          : data.offTopic || data.doneIntent ? data.reply
           : ops.length ? '紀錄裡已經是這樣了，沒有更改。'
-          : '沒有聽懂要改哪裡，請再說一次（例如：白飯只吃半碗）。';
+          : (data.reply || '沒有聽懂要改哪裡，請再說一次（例如：白飯只吃半碗）。');
         aiMsg.applied = changes.map(c => c.seq);
-        addMessage('ai', aiMsg.text);
+        addFillLine(aiMsg.text, changes.length ? 'is-done' : 'is-info');
       } else {
         // Aid 3: the participant confirms before the record changes
         aiMsg.text = data.reply || (ops.length ? '要這樣更新嗎？' : '好的。');
         const el = addMessage('ai', aiMsg.text);
-        if (ops.length) askConfirm(el, aiMsg, ops, via, text);
+        if (data.doneIntent) askFinish(el, aiMsg);
+        else if (ops.length) askConfirm(el, aiMsg, ops, via, text);
       }
-      meal.suggestions = { ...(meal.suggestions || {}), [sentAid]: Array.isArray(data.suggestions) ? data.suggestions.slice(0, 3) : [] };
+      meal.suggestions = { ...(meal.suggestions || {}), [sentAid]: sentAid === 3 && Array.isArray(data.suggestions) ? data.suggestions.slice(0, 3) : [] };
       if (aid === sentAid) renderSuggestions(meal.suggestions[sentAid]);
       logEvent('ai_response', { ops: ops.length, asked, endpoint: data.endpoint });
     } catch (err){
       if (meal !== mealNow) return;
-      wait.remove();
-      bubble.remove();
+      (wait.row || wait).remove();
+      if (bubble) bubble.row.remove();
       userMsg.failed = true;
-      addMessage('ai', '連線有點慢，請再送一次。');
+      if (sentAid === 3) addMessage('ai', '連線有點慢，請再送一次。'); else addFillLine('連線有點慢，請再送一次。', 'is-info');
       if (textArg == null && !input.value) input.value = raw;
       logEvent('chat_failed', { reason: String(err && err.name === 'AbortError' ? 'timeout' : (err && err.message) || err).slice(0, 60) });
     } finally {
       chatBusy = false; setBusy();
     }
+  }
+  // Aid 3 「要完成修改嗎？」: 完成修改 (= the button at the bottom) / 繼續修改
+  function askFinish(el, aiMsg){
+    const box = document.createElement('div');
+    box.className = 'confirm-box';
+    box.innerHTML = '<div class="quick"><button type="button" class="quick-btn is-main" data-fin="1">完成修改</button><button type="button" class="quick-btn" data-fin="0">繼續修改</button></div>';
+    el.appendChild(box);
+    box.querySelectorAll('[data-fin]').forEach(b => b.addEventListener('click', () => {
+      box.querySelectorAll('button').forEach(x => { x.disabled = true; x.classList.toggle('is-on', x === b); });
+      aiMsg.decision = b.dataset.fin === '1' ? 'finish' : 'continue';
+      aiMsg.decidedAt = nowIso();
+      logEvent('done_intent_' + aiMsg.decision);
+      if (b.dataset.fin === '1') editDone('chat');
+    }));
+    requestAnimationFrame(() => box.scrollIntoView({ block: 'end' }));
   }
 
   /* Aid 3: 「確認更新」 applies the proposal (the correction time = the confirmation) */
@@ -1300,10 +1386,14 @@
       logEvent('meal_done');
       await waitNutrition();
       upload(buildRecord());
+      const doneLabel = mealCfg.label || '這一餐';
       session.next += 1;
       saveProgress();
-      if (session.next >= config.meals.length) finishSession();
-      else startMeal();
+      if (session.next >= config.meals.length){ finishSession(); return; }
+      // 過場畫面：不算進該餐計時（計時到按「完成」為止）；下一餐從按「下一餐」開始
+      meal = null;
+      $('mBetweenTitle').textContent = `${doneLabel}已完成`;
+      show('between');
     } finally {
       finishing = false;
       $('mOverviewNextBtn').disabled = false;
@@ -1353,6 +1443,7 @@
       aidsUsed: [...new Set(meal.corrections.map(c => c.aid).filter(Boolean))].sort(),
       aiModelSeen: meal.aiModel || null,
       aidPicked: (meal.aidSwitches[0] || {}).to || null,
+      editDone: meal.editDone || [], editDoneCount: (meal.editDone || []).length,
       chat: { messages: meal.messages.map(({ ...m }) => m),
         aid3QuestionCount: meal.askedCount || 0,
         userMessageCount: meal.messages.filter(m => m.role === 'user').length,

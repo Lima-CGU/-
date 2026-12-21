@@ -47,6 +47,9 @@ const SYSTEM_PROMPT = `你是飲食紀錄的修正助手。使用者正在修正
 8. 組合菜比例：使用者說「2:1:1」之類的數字比例時，照順序放 ratio（不要自己算）；沒有數字就不要填。
 9. 跟這一餐紀錄無關的話題 → offTopic true，ops 空的。
 10. 不要說熱量、營養、健康建議，不要說「已存檔」。
+11. 換食材：「豆干改成杏鮑菇」「不是豆干是杏鮑菇」→ replaceIngredient（拿掉豆干、加上杏鮑菇），不要只加上新的。「沒有豆干」「拿掉豆干」→ removeIngredient。
+12. 「沒有了」「沒了」「好了」「完成」「就這樣」是「沒有要再修改了」，不是「吃完了」：不要改 leftover，ops 空的。只有使用者說「吃完」「吃光」「都吃了」才是 leftover none。
+13. 使用者可能中英混合（egg＝蛋、tomato＝番茄、rice＝飯、ingredients＝食材、cabbage＝高麗菜…），要聽得懂。只是在確認紀錄裡已經有的東西（例如「番茄炒egg的 ingredients 有雞蛋及番茄」）時，ops 空的，reply 說「食材是番茄、蛋，不用改」這樣一句；雞蛋＝蛋、蕃茄＝番茄，不要重複加。
 
 ops 格式（no＝菜的編號）：
 {"op":"rename","no":1,"name":"…"}
@@ -56,7 +59,9 @@ ops 格式（no＝菜的編號）：
 {"op":"level","no":1,"field":"salt","level":"偏鹹"}   （salt: 偏鹹/偏淡；sugar: 偏甜/不甜；oil: 偏油/少油）
 {"op":"extra","no":1,"field":"sugar","amount":1,"unit":"匙"}   （使用者說了數字才用）
 {"op":"addIngredient","no":1,"name":"玉米","amount":null,"unit":null}
-{"op":"ingredientAmount","no":1,"name":"玉米","amount":2,"unit":"匙"}
+{"op":"ingredientAmount","no":1,"name":"玉米","amount":2,"unit":"份"}
+{"op":"replaceIngredient","no":1,"from":"豆干","name":"杏鮑菇","amount":null,"unit":null}
+{"op":"removeIngredient","no":1,"name":"豆干"}
 {"op":"ratio","no":1,"ratio":[2,1,1]}
 {"op":"addDish","name":"布丁","category":"food","amount":1,"unit":"個","cooking":null}
 {"op":"plate","no":1,"plate":"比較大"}
@@ -65,7 +70,7 @@ ops 格式（no＝菜的編號）：
 
 輸出：{"reply":"一句確認","ops":[],"question":null,"offTopic":false,"suggestions":[]}`;
 
-const AID2_PROMPT = `模式：語音打字輸入（不追問）。question 一律 null。聽不懂就 ops 空的、reply 說「沒有聽懂，請再說一次」。reply 只用一句話說填了什麼。`;
+const AID2_PROMPT = `模式：語音打字輸入（不追問）。question 一律 null，suggestions 一律空的。聽不懂就 ops 空的、reply 說「沒有聽懂，請再說一次」。reply 只用一句話說填了什麼。`;
 const AID3_PROMPT = `模式：對話。使用者的話不清楚時，可以用 question 問「一個」具體問題（只能問使用者自己提到的東西；例如「你說的高麗菜是第 5 道嗎？」「大約剩多少呢？」），這時 ops 只放確定的部分。不要問使用者沒提到的食物。`;
 const SUGGEST_PROMPT = `另外給 suggestions：最多 3 個使用者接下來可能想說的短句（每個 ≤ 10 字），只能用目前紀錄裡已有的菜名／食材，或一般說法（剩一些、比較鹹、是炒的、沒有了）。不能出現紀錄裡沒有的食物，不能有數字。`;
 
@@ -129,6 +134,22 @@ const sentences = text => String(text || '').split(/(?<=[。！？!?\n])/).map(s
 function dropLeakySentences(text, allowedText, foodNames, message = ''){
   return sentences(text).filter(p => !leakedFoods(p, allowedText, foodNames).length && !hintsIn(p, message) && !hasUnsaidNumber(p, message)).join('').trim();
 }
+
+/* ---------- 「沒有了／好了／完成」= 沒有要再修改（不是吃完） ---------- */
+const DONE_RE = /^(那就|那|嗯|好的?[，,]?)?(沒有|沒|沒有要(再)?(修)?改的?|不用(再)?(修)?改|不用|不需要|好|完成|完成修改|就這樣|就這些|都對|都正確|正確|可以|結束|ok|okay|done|no|nothing)$/i;
+const isDoneIntent = text => DONE_RE.test(String(text || '').replace(/[\s。．.!！～~，,、?？]/g, '').replace(/[了啦喔哦呢囉吧耶]+$/, ''));
+const DONE_REPLY = { 2: '沒有要改的話，請按下方「完成修改」。', 3: '要完成修改嗎？' };
+// 吃完 only when the user said eaten-up words (never from 沒有了 / 好了)
+const ATE_ALL_RE = /吃完|吃光|吃乾淨|都吃了|全部吃|全吃|喝完|喝光|沒剩|一點都沒剩|ate all|finished/i;
+// the same ingredient under another name: never added twice (雞蛋 = 蛋, 蕃茄 = 番茄 …)
+const SYNONYMS = { 雞蛋: '蛋', 蛋: '蛋', egg: '蛋', 蕃茄: '番茄', 西紅柿: '番茄', tomato: '番茄', 高麗菜: '高麗菜', 包心菜: '高麗菜', 甘藍: '高麗菜', cabbage: '高麗菜' };
+const sameFood = (a, b) => { const n = x => { const t = String(x || '').trim().toLowerCase(); return SYNONYMS[t] || t.replace(/蕃/g, '番'); }; return n(a) === n(b); };
+// 「豆干改成杏鮑菇」「不是豆干是杏鮑菇」: the user replaces an ingredient
+function replacedIn(message, from, to){
+  const m = clean(message), f = escRe(clean(from)), t = escRe(clean(to));
+  return new RegExp(`${f}(要|應該)?(改成|換成|改為|換為|應該是|其實是|是錯的[，,]?是)${t}`).test(m) || new RegExp(`不是${f}[，,]?(而)?是${t}`).test(m);
+}
+const escRe = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /* ---------- request ---------- */
 function parseRequest(b){
@@ -242,7 +263,10 @@ function validate(parsed, req, foodNames = []){
         break;
       }
       case 'leftover':
-        if (d && LEFTOVER.includes(o.leftover)) ops.push({ op: 'leftover', no: d.no, leftover: o.leftover });
+        if (d && LEFTOVER.includes(o.leftover)){
+          if (o.leftover === 'none' && !ATE_ALL_RE.test(req.message)){ dropped.push({ op: 'leftover', reason: 'not-ate-all', value: 'none' }); break; }
+          ops.push({ op: 'leftover', no: d.no, leftover: o.leftover });
+        }
         break;
       case 'level':
         if (d && LEVELS[o.field] && LEVELS[o.field].includes(o.level)) ops.push({ op: 'level', no: d.no, field: o.field, level: o.level });
@@ -256,13 +280,33 @@ function validate(parsed, req, foodNames = []){
         }
         break;
       }
-      case 'addIngredient': {
+      case 'addIngredient': case 'replaceIngredient': {
         const name = str(o.name, 20);
-        if (!d || !name || d.ingredients.includes(name)) break;
-        if (!fromUser(name)){ dropped.push({ op: 'addIngredient', reason: 'not-said', name }); break; }
-        const amount = num(o.amount, 'addIngredient');
+        if (!name) break;
+        // 「豆干改成杏鮑菇」: the ingredient being replaced (the op's from, or one the user named before 改成)
+        let from = o.op === 'replaceIngredient' ? str(o.from, 20) : '';
+        let host = d;
+        const hasIng = (x, n) => x && x.ingredients.some(i => i === n);
+        if (from && !hasIng(host, from)){ const hs = req.dishes.filter(x => hasIng(x, from)); host = hs.length === 1 ? hs[0] : null; }
+        if (!from && host){ const f = host.ingredients.find(i => replacedIn(req.message, i, name)); if (f) from = f; }
+        if (!host) break;
+        if (host.ingredients.some(i => sameFood(i, name) && i !== from)){ dropped.push({ op: o.op, reason: 'already-there', name }); break; }
+        if (!fromUser(name)){ dropped.push({ op: o.op, reason: 'not-said', name }); break; }
+        const amount = num(o.amount, o.op);
         const unit = amount != null ? ingUnitOf(o.unit) : null;
-        ops.push({ op: 'addIngredient', no: d.no, name, amount: unit ? amount : null, unit });
+        if (from && hasIng(host, from)){
+          if (!clean(req.message).includes(clean(from))){ dropped.push({ op: 'replaceIngredient', reason: 'from-not-said', name, from }); break; }
+          ops.push({ op: 'replaceIngredient', no: host.no, from, name, amount: unit ? amount : null, unit });
+        } else if (o.op === 'addIngredient') ops.push({ op: 'addIngredient', no: host.no, name, amount: unit ? amount : null, unit });
+        break;
+      }
+      case 'removeIngredient': {
+        const name = str(o.name, 20);
+        let host = d && d.ingredients.includes(name) ? d : null;
+        if (!host){ const hs = req.dishes.filter(x => x.ingredients.includes(name)); host = hs.length === 1 ? hs[0] : null; }
+        if (!host) break;
+        if (!clean(req.message).includes(clean(name))){ dropped.push({ op: 'removeIngredient', reason: 'not-said', name }); break; }
+        ops.push({ op: 'removeIngredient', no: host.no, name });
         break;
       }
       case 'ingredientAmount': {
@@ -324,18 +368,23 @@ function validate(parsed, req, foodNames = []){
   if (!question && whichIngredient && !opsNoRatio.length) reply = `請說是哪個食材要改（${whichIngredient.ingredients.join('、')}）。`;
   question = question.trim();
   if (question) reply = reply ? `${reply}\n${question}` : question;
-  const suggestions = (Array.isArray(p.suggestions) ? p.suggestions : [])
+  const suggestions = (req.aid === 3 && Array.isArray(p.suggestions) ? p.suggestions : [])
     .map(s => str(s, 20)).filter(s => s && s.length <= 10 && !/\d|[一二兩三四五六七八九十]\s*[碗盤杯份個顆片隻條匙克]/.test(s)
       && !leakedFoods(s, allowed, foodNames).length && !hintsIn(s, '') && !isQuestion(s) && !/熱量|kcal|健康|營養/.test(s))
     .filter((s, i, a) => a.indexOf(s) === i).slice(0, 3);
+  // dedupe: a replaced / removed ingredient is not also added or changed in the same answer
   return { reply, ops: opsNoRatio, question: question || null, isClarification: !!question, suggestions, offTopic: false, dropped };
 }
 
 async function chat(body, askAI, { foodNames = [], model = null } = {}){
   const req = parseRequest(body);
   if (req.error) return { httpStatus: 400, error: req.error };
+  // 「沒有了／好了／完成」(also a suggestion button): no AI call, never a leftover change — ask to finish
+  if (isDoneIntent(req.message)){
+    return { httpStatus: 200, reply: DONE_REPLY[req.aid], ops: [], question: null, isClarification: false, suggestions: [], offTopic: false, dropped: [], doneIntent: true, model };
+  }
   const parsed = await askAI(buildMessages(req));
   return { httpStatus: 200, ...validate(parsed, req, foodNames), model };
 }
 
-module.exports = { chat, parseRequest, buildMessages, validate, numbersIn, quantitiesIn, said, saidWithUnit, hintsIn, isQuestion, leakedFoods, COOKING, UNITS, MAX_QUESTIONS, OFF_TOPIC_REPLY };
+module.exports = { isDoneIntent, sameFood, replacedIn, chat, parseRequest, buildMessages, validate, numbersIn, quantitiesIn, said, saidWithUnit, hintsIn, isQuestion, leakedFoods, COOKING, UNITS, MAX_QUESTIONS, OFF_TOPIC_REPLY };

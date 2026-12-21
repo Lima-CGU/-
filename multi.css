@@ -303,3 +303,20 @@ button{ font: inherit; color: inherit; }
 /* 標籤多（3 食材＋新增＋烹調＋其他）時換行，不要被切到畫面外 */
 .tc-tags{ flex-wrap: wrap; overflow: visible; row-gap: 4px; }
 .tc-tags .tag{ padding: 8px 13px; font-size: 14px; }
+
+/* ---------- 12/21: Aid 2／Aid 3 畫面區分、完成修改、過場 ---------- */
+.aid-hint{ margin: -2px 12px 6px; font-size: 13px; font-weight: 700; color: var(--purple-deep); text-align: center; }
+.fill-log{ margin-top: 8px; display: grid; gap: 4px; max-height: 26vh; overflow-y: auto; }
+.fill-line{ margin: 0; padding: 6px 10px; border-radius: 10px; font-size: 14px; line-height: 1.45; background: #fff; border: 1px solid var(--line); color: var(--ink-soft); overflow-wrap: anywhere; }
+.fill-line.is-done{ border-color: #bfe6cf; background: #f1fbf5; color: var(--done-green); font-weight: 700; }
+.msg-row{ display: flex; align-items: flex-start; gap: 6px; }
+.msg-row-user{ justify-content: flex-end; }
+.msg-row .msg{ max-width: 80%; }
+.ai-avatar{ flex: none; width: 30px; height: 30px; border-radius: 50%; background: var(--purple); color: #fff; font-size: 12px; font-weight: 800; display: grid; place-items: center; margin-top: 2px; }
+.edit-done-btn{ margin-top: 8px; background: var(--done-green); padding: 13px 18px; font-size: 17px; }
+.chat-foot + .edit-done-btn{ margin-top: 8px; }
+.dish-row-draft .ings{ margin-top: 2px; }
+.dish-row-draft .fs{ font-size: 11px; }
+.done-check{ width: 76px; height: 76px; border-radius: 50%; background: var(--done-green); color: #fff; font-size: 44px; font-weight: 800; display: grid; place-items: center; }
+.between-title{ margin: 0; font-size: 28px; color: var(--ink); text-align: center; }
+.between-sub{ font-size: 17px; line-height: 1.6; color: var(--ink); max-width: 300px; }

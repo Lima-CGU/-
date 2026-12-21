@@ -118,7 +118,9 @@ function summarize(r){
     overtimeDishes: dishes.filter(d => dishTiming(d).overtime).length,
     userMessageCount: numOr(r.chat && r.chat.userMessageCount) || 0,
     totalKcal: numOr(r.nutrition && (r.nutrition.totalKcal != null ? r.nutrition.totalKcal : r.nutrition.kcal && r.nutrition.kcal.value)),
-    aiModel: r.aiModel || null, appVersion: r.appVersion || null, draftVersion: r.draftVersion || null
+    aiModel: r.aiModel || null, appVersion: r.appVersion || null, draftVersion: r.draftVersion || null,
+    aiDraftSec: r.aiDraft ? numOr(r.aiDraft.sec) : null, aiDraftRetries: r.aiDraft ? numOr(r.aiDraft.retries) : null,
+    editDoneCount: numOr(r.editDoneCount)
   };
 }
 
@@ -157,7 +159,9 @@ const DISH_HEAD = [...BASE_HEAD, 'savedAt', 'mealEditSec', 'mealTotalSec', 'aidS
   'draftSweetness', 'finalSweetness', 'leftover', 'oil', 'salt', 'sugar', 'plate', 'ratio', 'notes', 'kcal',
   'aidsUsed', 'correctionCount', 'firstEditAt', 'lastEditAt', 'editSpanSec', 'dwellSec', 'overtime9', 'renameMoreUsed',
   // 12/21: AI 即時草稿（論文 Table 3）＋每個食材自己的量
-  'aiDraftMode', 'aiDraftModel', 'aiDraftSec', 'aiDraftTotalSec', 'aiDraftRetries', 'draftIngredientAmounts', 'leftoverGrams', 'leftoverApplied'];
+  'aiDraftMode', 'aiDraftModel', 'aiDraftSec', 'aiDraftTotalSec', 'aiDraftRetries', 'draftIngredientAmounts', 'leftoverGrams', 'leftoverApplied',
+  // 12/21: 誰新增了這道菜（Aid、打字／點選／語音／對話）、完成修改次數、這一餐按「完成」的時間
+  'addedAid', 'addedVia', 'editDoneCount', 'mealDoneAt'];
 function toDishCsv(list){
   const rows = [];
   for (const r of list){
@@ -182,7 +186,9 @@ function toDishCsv(list){
         firstEditAt: d.firstEditAt || '', lastEditAt: d.lastEditAt || '', editSpanSec: tm.editSpanSec, dwellSec: tm.dwellSec,
         overtime9: tm.overtime ? '#9 逾時' : '', renameMoreUsed: d.renameMore === undefined ? '' : (d.renameMore ? 1 : 0),
         ...aiDraftCols(r), draftIngredientAmounts: d.draft ? ingFull(dr.ingredients) : '',
-        leftoverGrams: numOr(d.leftoverGrams) != null ? d.leftoverGrams : '', leftoverApplied: d.leftoverGrams == null ? '' : (d.leftoverApplied ? 1 : 0) });
+        leftoverGrams: numOr(d.leftoverGrams) != null ? d.leftoverGrams : '', leftoverApplied: d.leftoverGrams == null ? '' : (d.leftoverApplied ? 1 : 0),
+        addedAid: d.addedBy && d.addedBy.aid != null ? d.addedBy.aid : '', addedVia: d.addedBy && d.addedBy.via || '',
+        editDoneCount: numOr(r.editDoneCount) != null ? r.editDoneCount : '', mealDoneAt: t.doneAt || '' });
     }
   }
   return toCsv(DISH_HEAD, rows);
@@ -190,7 +196,9 @@ function toDishCsv(list){
 
 // (b) one row per correction — the 修正紀錄表
 const CORR_HEAD = [...BASE_HEAD, 'seq', 'startAt', 'at', 'secFromStart', 'aid', 'aidName', 'via', 'dishNo', 'dishDraftName', 'dishName',
-  'field', 'from', 'to', 'infoType', 'biasType', 'hidden', 'confirmed', 'taps', 'netZero', 'renameMoreUsed', 'selectedDishNo', 'selectedDishName'];
+  'field', 'from', 'to', 'infoType', 'biasType', 'hidden', 'confirmed', 'taps', 'netZero', 'renameMoreUsed', 'selectedDishNo', 'selectedDishName',
+  // 12/21: 新增／替換／刪除食材與菜色 — 哪個 Aid、打字還是點選、換掉的與新的食材
+  'addedAid', 'addedVia', 'ingredientFrom', 'ingredient'];
 function toCorrectionsCsv(list){
   const rows = [];
   for (const r of list){
@@ -201,7 +209,8 @@ function toCorrectionsCsv(list){
         dishNo: c.dishNo, dishDraftName: c.dishDraftName || '', dishName: c.dishName, field: c.field, from: c.from, to: c.to,
         infoType: cat.infoType || '', biasType: cat.biasType || '', hidden: c.hidden ? 1 : 0, confirmed: c.confirmed ? 1 : 0,
         taps: c.taps || 1, netZero: c.netZero ? 1 : 0, renameMoreUsed: c.field === 'name' && c.aid === 1 ? (c.moreUsed ? 1 : 0) : '',
-        selectedDishNo: c.selectedNo != null ? c.selectedNo : '', selectedDishName: c.selectedName || '' });
+        selectedDishNo: c.selectedNo != null ? c.selectedNo : '', selectedDishName: c.selectedName || '',
+        addedAid: c.addedAid != null ? c.addedAid : '', addedVia: c.addedVia || '', ingredientFrom: c.ingredientFrom || '', ingredient: c.ingredient || '' });
     }
   }
   return toCsv(CORR_HEAD, rows);

@@ -893,9 +893,18 @@ app.post('/api/multi/chat', async (req, res) => {
   try {
     let names = [];
     try { names = require('./nutrition-db').foodNames(); } catch (e) { /* hint guard then uses the record only */ }
+    // (12/21) 同音字修正（與三組共用的 pinyin food words）：「信包辜」→ 杏鮑菇，再交給 AI
+    let body = req.body;
+    let homophone = null;
+    if (body && typeof body.message === 'string'){
+      try {
+        const r = getFoodPinyinFixer().fix(body.message.slice(0, 500));
+        if (r.changed){ homophone = { text: r.text, fixes: r.fixes.map(f => ({ from: f.from, to: f.to })) }; body = { ...body, message: r.text }; }
+      } catch (e) { /* the message as typed */ }
+    }
     const { httpStatus, ...payload } = await require('./multi-chat')
-      .chat(req.body, messages => callOpenAIVision(null, messages, 900), { foodNames: names, model: OPENAI_MODEL });
-    res.status(httpStatus).json(payload);
+      .chat(body, messages => callOpenAIVision(null, messages, 900), { foodNames: names, model: OPENAI_MODEL });
+    res.status(httpStatus).json(homophone && httpStatus === 200 ? { ...payload, fixedText: homophone.text, fixes: homophone.fixes } : payload);
   } catch (err) {
     console.error('[multi chat] failed:', err.message);
     res.status(502).json({ error: '對話暫時失敗,請再試一次。' });

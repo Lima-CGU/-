@@ -74,6 +74,7 @@
       <button type="button" class="aid-tab" data-aid="2" role="tab">語音打字輸入</button>
       <button type="button" class="aid-tab" data-aid="3" role="tab">對話</button>
     </div>
+    <p class="aid-hint" id="mAidHint" hidden></p>
     <div class="draft-body" id="mDraftBody">
       <div class="photo-wrap"><div class="photo" id="mPhoto"><img id="mPhotoImg" alt="餐點照片"><div class="overlay" id="mOverlay"></div></div></div>
       <div class="aid1-row" id="mAid1Hint" hidden>
@@ -108,13 +109,25 @@
           <button type="button" class="send-btn" id="mSendBtn" aria-label="送出">➤</button>
         </div>
       </div>
+      <button type="button" class="btn btn-primary btn-full edit-done-btn" id="mEditDoneBtn" hidden>完成修改</button>
+    </div>
+  </section>
+
+  <!-- 過場：一餐存檔後（不算進該餐計時），等研究人員給下一張情境卡 -->
+  <section class="screen" data-screen="between" hidden>
+    <div class="start-body">
+      <div class="done-check" aria-hidden="true">✓</div>
+      <h1 class="between-title" id="mBetweenTitle">練習餐已完成</h1>
+      <p class="sub center between-sub">請等研究人員給您下一張情境卡，再按「下一餐」</p>
+      <button type="button" class="btn btn-primary btn-big" id="mNextMealBtn">下一餐</button>
     </div>
   </section>
 
   <!-- 結束 -->
   <section class="screen" data-screen="end" hidden>
     <div class="start-body">
-      <h1 class="brand">已完成，謝謝您</h1>
+      <div class="done-check" aria-hidden="true">✓</div>
+      <h1 class="brand">全部完成，謝謝您</h1>
       <p class="sub center" id="mSync"></p>
     </div>
   </section>
