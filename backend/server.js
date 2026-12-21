@@ -25,6 +25,8 @@ app.set('trust proxy', 1);
 // limit, parsed before the general one (which then skips the parsed body)
 app.use('/api/food-words', express.json({ limit: '4kb' }));
 // 前端傳來的是完整照片的 base64,體積可能較大,把上限調高一點
+// 多模態版 AI 草稿：一張 ≤ 3 MB 的照片（multi-detect MAX_IMAGE_CHARS），在全域上限之前攔住
+app.use('/api/multi/detect', express.json({ limit: '4mb' }));
 app.use(express.json({ limit: '15mb' }));
 
 // 開發方便先全開放,正式上線建議把 origin 換成你的 GitHub Pages 網址
@@ -886,20 +888,107 @@ app.post('/api/multi/records', async (req, res) => {
   }
 });
 // 多模態版 AI 修正（Aid 2 不追問／Aid 3 對話）— its own rules, chat.js untouched
-app.post('/api/multi/chat', async (req, res) => {
+// 多模態版：每個 IP 每分鐘的上限（一間教室可能共用一個 IP，所以寬鬆；只為擋住腳本濫用 OpenAI 額度與資料庫）
+function perMinuteLimit(limit){
+  const hits = new Map();
+  return (req, res, next) => {
+    const now = Date.now();
+    const ip = req.ip || 'unknown';
+    const h = hits.get(ip);
+    if (!h || now - h.start > 60000) hits.set(ip, { start: now, n: 1 });
+    else if (++h.n > limit) return res.status(429).json({ error: '請求太頻繁，請稍後再試。' });
+    if (hits.size > 5000) for (const [k, v] of hits) if (now - v.start > 60000) hits.delete(k);
+    next();
+  };
+}
+const multiDetectLimit = perMinuteLimit(60);
+const multiChatLimit = perMinuteLimit(200);
+const multiFoodsLimit = perMinuteLimit(300);
+app.post('/api/multi/chat', multiChatLimit, async (req, res) => {
   if (!OPENAI_API_KEY) {
     return res.status(500).json({ error: '伺服器還沒設定 OPENAI_API_KEY 環境變數,請先在部署平台設定金鑰。' });
   }
   try {
     let names = [];
     try { names = require('./nutrition-db').foodNames(); } catch (e) { /* hint guard then uses the record only */ }
+    // (12/21) 同音字修正（與三組共用的 pinyin food words）：「信包辜」→ 杏鮑菇，再交給 AI
+    let body = req.body;
+    let homophone = null;
+    if (body && typeof body.message === 'string'){
+      try {
+        const r = getFoodPinyinFixer().fix(body.message.slice(0, 500));
+        if (r.changed){ homophone = { text: r.text, fixes: r.fixes.map(f => ({ from: f.from, to: f.to })) }; body = { ...body, message: r.text }; }
+      } catch (e) { /* the message as typed */ }
+    }
     const { httpStatus, ...payload } = await require('./multi-chat')
-      .chat(req.body, messages => callOpenAIVision(null, messages, 900), { foodNames: names, model: OPENAI_MODEL });
-    res.status(httpStatus).json(payload);
+      .chat(body, messages => callOpenAIVision(null, messages, 900), { foodNames: names, model: OPENAI_MODEL });
+    res.status(httpStatus).json(homophone && httpStatus === 200 ? { ...payload, fixedText: homophone.text, fixes: homophone.fixes } : payload);
   } catch (err) {
     console.error('[multi chat] failed:', err.message);
     res.status(502).json({ error: '對話暫時失敗,請再試一次。' });
   }
+});
+// 多模態版（12/21）AI 即時草稿：只送照片＋固定位置編號，不送任何菜名或標準答案
+app.post('/api/multi/detect', multiDetectLimit, async (req, res) => {
+  if (!OPENAI_API_KEY) {
+    return res.status(500).json({ error: '伺服器還沒設定 OPENAI_API_KEY 環境變數,請先在部署平台設定金鑰。' });
+  }
+  const t0 = Date.now();
+  try {
+    const { httpStatus, ...payload } = await require('./multi-detect')
+      .detect(req.body, (image, prompt) => callOpenAIVision(image, prompt, 1500), { model: OPENAI_MODEL });
+    res.status(httpStatus).json({ ...payload, latencyMs: Date.now() - t0 });
+  } catch (err) {
+    console.error('[multi detect] failed:', err.message);
+    res.status(502).json({ error: '辨識暫時失敗。' });
+  }
+});
+// 多模態版（12/21 階段 4）食物資料庫：只回一次查詢的少量結果，沒有下載全部的 API（multi-foods.js）
+const multiFoods = require('./multi-foods');
+multiFoods.init();
+// (review) the teacher's table must not be rebuilt by many small queries: per IP, at most
+// FOODS1000_PER_IP distinct foods1000 items ('f…' ids) in 10 minutes. Past it, NEW foods1000 rows are
+// left out (search keeps working on the public TFND rows; items already shown stay usable).
+const FOODS1000_PER_IP = 3000;    // 【待研究助理確認】12/21：同一支手機、同一網路 3 位受試者前測，由 400 放寬
+const foodsSeen = new Map();
+function foodsGate(req){
+  const now = Date.now(), ip = req.ip || 'unknown';
+  let e = foodsSeen.get(ip);
+  if (!e || now - e.start > 10 * 60000){ e = { start: now, ids: new Set(), warned: false }; foodsSeen.set(ip, e); }
+  if (foodsSeen.size > 5000) for (const [k, v] of foodsSeen) if (now - v.start > 10 * 60000) foodsSeen.delete(k);
+  return item => {
+    if (!item || typeof item.id !== 'string' || item.id[0] !== 'f' || e.ids.has(item.id)) return true;
+    if (e.ids.size >= FOODS1000_PER_IP){
+      if (!e.warned){ e.warned = true; console.warn('[foods] distinct-item quota reached for one IP'); }
+      return false;
+    }
+    e.ids.add(item.id);
+    return true;
+  };
+}
+app.get('/api/foods/search', multiFoodsLimit, (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q : '';
+  const r = multiFoods.search(q), ok = foodsGate(req);
+  res.json({ ...r, items: r.items.filter(ok), near: r.near.filter(ok) });
+});
+app.post('/api/foods/match', multiFoodsLimit, (req, res) => {
+  const names = req.body && Array.isArray(req.body.names) ? req.body.names.filter(n => typeof n === 'string') : [];
+  const ex = multiFoods.exact(names), ok = foodsGate(req);
+  Object.keys(ex).forEach(k => { ex[k] = ex[k].filter(ok); });
+  res.json({ exact: ex });
+});
+app.get('/api/foods/categories', multiFoodsLimit, (req, res) => res.json(multiFoods.categories()));
+app.get('/api/foods/browse', multiFoodsLimit, (req, res) => {
+  const q = req.query, str = v => (typeof v === 'string' ? v : null);
+  const path = [str(q.category), str(q.sub), str(q.detail)];
+  const n = path.indexOf(null);
+  if (!path[0]) return res.status(400).json({ error: '缺少 category。' });
+  const v = multiFoods.browse(n < 0 ? path : path.slice(0, n)), ok = foodsGate(req);
+  res.json(v.items ? { ...v, items: v.items.filter(ok) } : v);
+});
+app.post('/api/multi/kcal', multiFoodsLimit, (req, res) => {
+  const { httpStatus, ...payload } = multiFoods.kcalFor(req.body);
+  res.status(httpStatus).json(payload);
 });
 function multiFilters(q){
   return {

@@ -6,6 +6,16 @@
   const TOKEN_KEY = 'pictameal:adminToken';
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // (12/21 階段 4) 每個食材對到的食物資料庫品項
+  const MATCH_LABEL = { db: '資料庫', estimate: '估算', free: '自己輸入' };
+  const MATCH_VIA = { auto: '自動', search: '搜尋', near: '相似', browse: '分類', free: '自己輸入' };
+  function matchHtml(d){
+    const ings = (d.ingredients || []).filter(i => i && typeof i === 'object' && ('matchType' in i || 'foodId' in i));
+    if (!ings.length) return '';
+    return '<br><small>' + ings.map(i => esc(i.name) + '：' + (i.matchType
+      ? `${esc(MATCH_LABEL[i.matchType] || i.matchType)}（${esc(MATCH_VIA[i.matchVia] || i.matchVia || '')}${i.matchQuery && i.matchVia !== 'auto' ? `「${esc(i.matchQuery)}」` : ''}）${i.foodName ? ' ' + esc(i.foodName) : ''}`
+      : 'AI 推估')).join('；') + '</small>';
+  }
   const num = v => (typeof v === 'number' && Number.isFinite(v) ? String(v) : '—');
   const getToken = () => { try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e){ return ''; } };
   const setToken = t => { try { t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY); } catch (e){ /* */ } };
@@ -72,7 +82,8 @@
   const FIELD_LABEL = { name: '菜名', amount: '份量', cooking: '烹調', leftover: '剩多少', oil: '油', salt: '鹽', sugar: '糖', plate: '盤子大小',
     ratio: '比例', sweetness: '甜度', 'dish-add': '新增菜', 'ingredient-add': '新增食材', note: '備註', unit: '單位', taste: '口味', add: '新增' };
   const fieldLabel = f => FIELD_LABEL[f] || (String(f).startsWith('ingredient:') ? `食材份量：${String(f).slice(11)}` : f);
-  const VIA = { tap: '點選', voice: '語音', typed: '打字', suggestion: '選項按鈕', button: '按鈕', typing: '打字' };
+  const VIA = { tap: '點選', voice: '語音', typed: '打字', suggestion: '選項按鈕', button: '按鈕', typing: '打字', list: '從清單點選' };
+  Object.assign(FIELD_LABEL, { 'ingredient-replace': '替換食材', 'ingredient-remove': '拿掉食材' });
   let detailToken = 0;
   async function openDetail(id){
     const box = $('detail');
@@ -91,7 +102,10 @@
         <div class="mm-meta"><span>受試者 <b>${esc(r.pid || 'TEST')}</b></span><span>餐別 <b>${esc(kind)}</b></span><span>照片 <b>${esc(r.photo && r.photo.image || r.photo && r.photo.id)}</b></span>
           <span>草稿版本 <b>${esc(r.draftVersion || '—')}</b></span><span>AI 模型 <b>${esc(r.aiModel || '—')}</b></span><span>appVersion <b>${esc(r.appVersion || '—')}</b></span>
           <span>進入修改 → 完成 <b>${num(t.editSec)} 秒</b></span><span>照片 → 完成 <b>${num(t.totalSec)} 秒</b></span>
-          <span>修正 <b>${num(r.correctionCount)}</b> 次</span><span>Aid 切換 <b>${num(r.aidSwitchCount)}</b> 次</span><span>Aid 3 追問 <b>${num(r.chat && r.chat.aid3QuestionCount || 0)}</b> 題</span></div>
+          <span>修正 <b>${num(r.correctionCount)}</b> 次</span><span>Aid 切換 <b>${num(r.aidSwitchCount)}</b> 次</span><span>Aid 3 追問 <b>${num(r.chat && r.chat.aid3QuestionCount || 0)}</b> 題</span>
+          ${r.aiDraft ? `<span>AI 草稿 <b>${esc(r.aiDraft.mode === 'fixed' ? '固定（測試）' : '即時辨識')}</b></span><span>辨識 <b>${num(r.aiDraft.sec)} 秒</b>（重試 ${num(r.aiDraft.retries)} 次）</span>` : ''}
+          ${r.editDoneCount != null ? `<span>完成修改 <b>${num(r.editDoneCount)}</b> 次</span>` : ''}</div>
+        ${r.aiDraft && r.aiDraft.raw ? `<details class="mm-raw"><summary>AI 草稿原文</summary><pre style="white-space:pre-wrap;word-break:break-all;font-size:12px">${esc(r.aiDraft.raw)}</pre></details>` : ''}
         <div class="mm-scroll"><table class="mm-table"><thead><tr><th>#</th><th>時間</th><th>開始後(秒)</th><th>Aid</th><th>方式</th><th>菜</th><th>欄位</th><th>改前 → 改後</th><th>資訊類型</th><th>偏誤類別</th></tr></thead><tbody>
         ${(r.corrections || []).map(c => `<tr><td>${num(c.seq)}</td><td>${clock(c.at)}</td><td>${num(c.t)}</td><td>${esc(AID[c.aid] || '')}</td><td>${esc(VIA[c.via || c.method] || c.via || c.method || '')}${c.confirmed ? '（確認後）' : ''}${c.taps > 1 ? `（連點 ${c.taps} 次）` : ''}</td>
           <td>${c.dishNo == null ? '' : num(c.dishNo)} ${esc(c.dishName)}${c.dishDraftName && c.dishDraftName !== c.dishName ? `<br><small>草稿：${esc(c.dishDraftName)}</small>` : ''}</td><td>${esc(fieldLabel(c.field))}</td>
@@ -104,7 +118,7 @@
           const diff = (a, b) => (a != null && a !== '' && String(a) !== String(b) ? `<small>${esc(a)} →</small> ` : '') + esc(b == null || b === '' ? '—' : b);
           const ex = ['oil', 'salt', 'sugar'].map(k => d[k] && d[k].text ? d[k].text : '').map(x => x || '—').join('／');
           return `<tr><td>${num(d.no)}</td><td>${d.draft ? diff(dr.name, d.name) : esc(d.name) + '<br><small>（使用者補充）</small>'}</td>
-            <td>${diff((dr.ingredients || []).join('、'), (d.ingredients || []).map(i => i.name || i).join('、'))}</td><td>${diff(dr.amountText, d.amountText)}</td>
+            <td>${diff((dr.ingredients || []).map(i => (i && i.name) || i).join('、'), (d.ingredients || []).map(i => i.name || i).join('、'))}${matchHtml(d)}</td><td>${diff(dr.amountText, d.amountText)}</td>
             <td>${d.category === 'beverage' ? diff(dr.sweetness, d.sweetness) : diff(dr.cooking, d.cooking)}</td><td>${esc(d.leftoverText || '—')}</td><td>${esc(ex)}</td><td>${esc(aidsText(d.aidsUsed))}</td>
             <td>${d.firstEditAt ? `${clock(d.firstEditAt)} → ${clock(d.lastEditAt)}` : '—'}</td><td>${num(d.dwellSec)}</td><td>${over ? '<span class="mm-tag t-over">#9 逾時</span>' : ''}</td></tr>`; }).join('')}
         </tbody></table></div>

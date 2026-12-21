@@ -268,3 +268,72 @@ button{ font: inherit; color: inherit; }
 
 /* 12/20: 總覽頁的編號一律實心（未改＝實心紫、改過＝綠），避免以為可以點；修改畫面不變 */
 .marker-static .num.st-on{ box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+
+/* ---------- 12/21: AI 即時草稿狀態 ---------- */
+.detect-status{ background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 16px; text-align: center; margin-bottom: 10px; }
+.detect-status p{ margin: 0; font-size: 15px; color: var(--ink-soft); }
+.detect-status .detect-fail{ color: #b4471f; font-weight: 700; margin-bottom: 12px; }
+.kcal-part{ font-size: 11px; color: var(--ink-soft); font-weight: 500; }
+
+/* ---------- 12/21: 點選模式簡化（菜名 → 標籤卡 → 吃了多少）、新增菜色／食材 ---------- */
+.aid1-row{ display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.aid1-row .hint{ margin: 0; text-align: left; flex: 1; min-width: 0; }
+.add-dish-btn{ flex: none; }
+.tagcard{ margin-top: 8px; }
+.tc-top{ gap: 4px; padding-bottom: 8px; }
+.tc-name{ font-size: 19px; }
+.tc-rename{ flex: none; min-height: 40px; padding: 6px 12px; font-size: 14px; }
+.tc-sum{ display: flex; align-items: baseline; gap: 8px; font-size: 14px; color: var(--ink-soft); padding-left: 2px; }
+.tc-sum span{ flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tc-tags .tag-add{ color: var(--purple-deep); border-style: dashed !important; background: #fff; }
+.tc-panel-foot{ display: flex; justify-content: center; gap: 18px; flex-wrap: wrap; }
+.tc-panel-foot .clear-btn{ margin: 6px 0 0; }
+.remove-btn{ color: #b4471f !important; }
+.tc-eat{ margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.tc-eat-q{ margin: 0 0 6px; font-weight: 700; font-size: 15px; }
+.eat-grams{ display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 8px; font-size: 15px; font-weight: 600; color: var(--ink-soft); }
+.eat-grams input{ width: 88px; font: inherit; font-size: 18px; text-align: center; border: 1.5px solid var(--line); border-radius: 10px; padding: 6px; min-height: 44px; }
+.eat-grams.is-on input{ border-color: var(--teal); color: var(--ink); font-weight: 700; }
+.eat-note{ margin: 6px 0 0; font-size: 12px; color: var(--ink-soft); text-align: center; }
+.add-type{ display: flex; gap: 8px; }
+.add-type input{ flex: 1; min-width: 0; font: inherit; font-size: 16px; border: 1.5px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.add-type .btn{ flex: none; padding: 10px 16px; }
+.add-or{ margin: 12px 0 8px; font-size: 13px; color: var(--ink-soft); }
+#mAddChoices{ max-height: 40vh; }
+/* 標籤多（3 食材＋新增＋烹調＋其他）時換行，不要被切到畫面外 */
+.tc-tags{ flex-wrap: wrap; overflow: visible; row-gap: 4px; }
+.tc-tags .tag{ padding: 8px 13px; font-size: 14px; }
+
+/* ---------- 12/21: Aid 2／Aid 3 畫面區分、完成修改、過場 ---------- */
+.aid-hint{ margin: -2px 12px 6px; font-size: 13px; font-weight: 700; color: var(--purple-deep); text-align: center; }
+.fill-log{ margin-top: 8px; display: grid; gap: 4px; max-height: 26vh; overflow-y: auto; }
+.fill-line{ margin: 0; padding: 6px 10px; border-radius: 10px; font-size: 14px; line-height: 1.45; background: #fff; border: 1px solid var(--line); color: var(--ink-soft); overflow-wrap: anywhere; }
+.fill-line.is-done{ border-color: #bfe6cf; background: #f1fbf5; color: var(--done-green); font-weight: 700; }
+.msg-row{ display: flex; align-items: flex-start; gap: 6px; }
+.msg-row-user{ justify-content: flex-end; }
+.msg-row .msg{ max-width: 80%; }
+.ai-avatar{ flex: none; width: 30px; height: 30px; border-radius: 50%; background: var(--purple); color: #fff; font-size: 12px; font-weight: 800; display: grid; place-items: center; margin-top: 2px; }
+.edit-done-btn{ margin-top: 8px; background: var(--done-green); padding: 13px 18px; font-size: 17px; }
+.chat-foot + .edit-done-btn{ margin-top: 8px; }
+.dish-row-draft .ings{ margin-top: 2px; }
+.dish-row-draft .fs{ font-size: 11px; }
+.done-check{ width: 76px; height: 76px; border-radius: 50%; background: var(--done-green); color: #fff; font-size: 44px; font-weight: 800; display: grid; place-items: center; }
+.between-title{ margin: 0; font-size: 28px; color: var(--ink); text-align: center; }
+.between-sub{ font-size: 17px; line-height: 1.6; color: var(--ink); max-width: 300px; }
+
+/* ---------- 12/21 階段 4：食物資料庫搜尋畫面（multi/food-picker-ui）---------- */
+.pk{ position: fixed; inset: 0; max-width: 480px; margin: 0 auto; z-index: 60;
+  --pk-purple: var(--purple); --pk-purple-deep: var(--purple-deep); --pk-purple-soft: var(--purple-soft); --pk-line: var(--line); --pk-bg: var(--bg); }
+/* tab dot: green = 已對到食物資料庫, hollow = 還沒 */
+.tc-tags .tag .mk{ display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-left: 6px; vertical-align: middle; }
+.tc-tags .tag .mk.ok{ background: var(--teal); }
+.tc-tags .tag .mk.no{ border: 1.5px solid #a99ed0; }
+.ing-status{ display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 8px; }
+.ing-stat{ flex: 1 1 150px; font-size: 13px; line-height: 1.35; color: var(--ink-soft); }
+.ing-stat.ok{ color: #0b7a5c; }
+.ing-stat.est{ color: #8a5a00; background: #fff3d6; border-radius: 8px; padding: 3px 7px; }
+.ing-status .tc-btn{ flex: none; padding: 7px 12px; min-height: 44px; }
+.ing-status .tc-btn.is-main{ background: var(--purple); border-color: var(--purple); color: #fff; }
+.ing-unit-hint{ margin: 6px 0 0; font-size: 13px; color: #8a5a00; text-align: center; }
+.amount small{ font-size: .55em; font-weight: 700; color: var(--ink-soft); }
+.clear-btn[disabled]{ opacity: .4; cursor: default; }

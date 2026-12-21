@@ -7,12 +7,13 @@
 <meta name="theme-color" content="#6d4fe0">
 <title>PICTAMEAL</title>
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="stylesheet" href="multi/food-picker-ui/food-picker/food-picker.css">
 <link rel="stylesheet" href="multi.css">
 </head>
 <body>
 <!-- PICTAMEAL 多模態版（單一組，12/17 範本）。只從 index.html?study=multi 進入；
      與三組研究（index.html / script.js）完全分開：自己的程式、設定、資料表。
-     每位受試者依固定順序記錄 3 餐：練習餐 → 第 1 餐 → 第 2 餐。AI 草稿是 multi/multi-config.json 的固定草稿。 -->
+     每位受試者依固定順序記錄 3 餐：練習餐 → 第 1 餐 → 第 2 餐。AI 草稿由 AI 即時看照片產生（/api/multi/detect，12/21）。 -->
 <div class="app" id="app">
 
   <!-- A 開始 -->
@@ -47,6 +48,13 @@
     </header>
     <div class="scroll">
       <div class="photo-wrap ov-photo"><div class="photo"><img id="mOverviewImg" alt="這一餐的照片"><div class="overlay" id="mOverviewOverlay"></div></div></div>
+      <div class="detect-status" id="mDetectStatus" hidden>
+        <p id="mDetectLoading"><span class="dots"><i></i><i></i><i></i></span> AI 正在看這張照片…</p>
+        <div id="mDetectFailed" hidden>
+          <p class="detect-fail">AI 辨識失敗，請通知研究人員</p>
+          <button type="button" class="btn btn-primary" id="mDetectRetryBtn">重試</button>
+        </div>
+      </div>
       <div class="saved-total" id="mOverviewTotal"></div>
       <div id="mOverviewList"></div>
     </div>
@@ -67,10 +75,15 @@
       <button type="button" class="aid-tab" data-aid="2" role="tab">語音打字輸入</button>
       <button type="button" class="aid-tab" data-aid="3" role="tab">對話</button>
     </div>
+    <p class="aid-hint" id="mAidHint" hidden></p>
     <div class="draft-body" id="mDraftBody">
       <div class="photo-wrap"><div class="photo" id="mPhoto"><img id="mPhotoImg" alt="餐點照片"><div class="overlay" id="mOverlay"></div></div></div>
-      <p class="hint" id="mAid1Hint" hidden>點照片上的數字，選一道菜。</p>
+      <div class="aid1-row" id="mAid1Hint" hidden>
+        <p class="hint">點照片上的數字，選一道菜。</p>
+        <button type="button" class="chip-btn add-dish-btn" id="mAddDishBtn">＋ 新增菜色</button>
+      </div>
       <div class="extra-dishes" id="mExtraDishes" hidden></div>
+      <div class="fill-log" id="mFillLog" hidden></div>
       <ul class="dish-list" id="mDishList"></ul>
 
       <!-- Aid 1 標籤卡 -->
@@ -97,27 +110,28 @@
           <button type="button" class="send-btn" id="mSendBtn" aria-label="送出">➤</button>
         </div>
       </div>
+      <button type="button" class="btn btn-primary btn-full edit-done-btn" id="mEditDoneBtn" hidden>完成修改</button>
+    </div>
+  </section>
+
+  <!-- 過場：一餐存檔後（不算進該餐計時），等研究人員給下一張情境卡 -->
+  <section class="screen" data-screen="between" hidden>
+    <div class="start-body">
+      <div class="done-check" aria-hidden="true">✓</div>
+      <h1 class="between-title" id="mBetweenTitle">練習餐已完成</h1>
+      <p class="sub center between-sub">請等研究人員給您下一張情境卡，再按「下一餐」</p>
+      <button type="button" class="btn btn-primary btn-big" id="mNextMealBtn">下一餐</button>
     </div>
   </section>
 
   <!-- 結束 -->
   <section class="screen" data-screen="end" hidden>
     <div class="start-body">
-      <h1 class="brand">已完成，謝謝您</h1>
+      <div class="done-check" aria-hidden="true">✓</div>
+      <h1 class="brand">全部完成，謝謝您</h1>
       <p class="sub center" id="mSync"></p>
     </div>
   </section>
-</div>
-
-<!-- 改菜名：清單選擇 -->
-<div class="sheet-backdrop" id="mNameSheet" hidden>
-  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="mNameTitle">
-    <h3 id="mNameTitle">改菜名</h3>
-    <div class="units name-choices" id="mNameChoices"></div>
-    <div class="sheet-actions">
-      <button type="button" class="btn btn-outline" id="mNameCancel">取消</button>
-    </div>
-  </div>
 </div>
 
 <div class="toast" id="mToast" hidden></div>
@@ -126,6 +140,7 @@
 <script src="voice-match.js"></script>
 <script src="backend/composite-dishes.js"></script>
 <script src="backend/multi-categories.js"></script>
+<script src="multi/food-picker-ui/food-picker/food-picker.js"></script>
 <script src="multi.js"></script>
 </body>
 </html>

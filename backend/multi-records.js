@@ -118,7 +118,9 @@ function summarize(r){
     overtimeDishes: dishes.filter(d => dishTiming(d).overtime).length,
     userMessageCount: numOr(r.chat && r.chat.userMessageCount) || 0,
     totalKcal: numOr(r.nutrition && (r.nutrition.totalKcal != null ? r.nutrition.totalKcal : r.nutrition.kcal && r.nutrition.kcal.value)),
-    aiModel: r.aiModel || null, appVersion: r.appVersion || null, draftVersion: r.draftVersion || null
+    aiModel: r.aiModel || null, appVersion: r.appVersion || null, draftVersion: r.draftVersion || null,
+    aiDraftSec: r.aiDraft ? numOr(r.aiDraft.sec) : null, aiDraftRetries: r.aiDraft ? numOr(r.aiDraft.retries) : null,
+    editDoneCount: numOr(r.editDoneCount)
   };
 }
 
@@ -143,12 +145,33 @@ const ingNames = list => (list || []).map(i => (typeof i === 'string' ? i : i &&
 const ingFull = list => (list || []).map(i => (typeof i === 'string' ? i : i && (i.amount != null ? `${i.name} ${i.amount}${i.unit || ''}` : i.name))).filter(Boolean).join('、');
 const extraOut = e => (e && typeof e === 'object' ? e.text || '' : e || '');
 
+// AI 即時草稿 (12/21): 模型、成功那次的秒數、從開始到草稿出現的秒數、重試次數（舊紀錄＝空白）
+const aiDraftCols = r => {
+  const a = r.aiDraft && typeof r.aiDraft === 'object' ? r.aiDraft : null;
+  if (!a) return { aiDraftMode: '', aiDraftModel: '', aiDraftSec: '', aiDraftTotalSec: '', aiDraftRetries: '' };
+  return { aiDraftMode: a.mode || '', aiDraftModel: a.model || '', aiDraftSec: numOr(a.sec) != null ? a.sec : '',
+    aiDraftTotalSec: numOr(a.totalSec) != null ? a.totalSec : '', aiDraftRetries: numOr(a.retries) != null ? a.retries : '' };
+};
 // (a) one row per dish
+// 舊紀錄沒有這些欄位 → 空白；沒對到的食材在那一段是空的（位置仍保留，好對回食材）
+function ingMatchCols(d){
+  const ings = Array.isArray(d.ingredients) ? d.ingredients.filter(i => i && typeof i === 'object') : [];
+  if (!ings.some(i => 'matchType' in i || 'foodId' in i)) return { ingredientFoodIds: '', ingredientFoodNames: '', ingredientMatchTypes: '', ingredientMatchVia: '', ingredientKcalSource: '' };
+  // a 、 inside a value (database names have them) would add a segment → ， so segments stay one per ingredient
+  const col = k => { const v = ings.map(i => (i[k] == null ? '' : String(i[k]).replace(/、/g, '，'))); return v.some(Boolean) ? v.join('、') : ''; };
+  return { ingredientFoodIds: col('foodId'), ingredientFoodNames: col('foodName'), ingredientMatchTypes: col('matchType'), ingredientMatchVia: col('matchVia'), ingredientKcalSource: col('kcalSource') };
+}
 const DISH_HEAD = [...BASE_HEAD, 'savedAt', 'mealEditSec', 'mealTotalSec', 'aidSwitchCount',
   'dishNo', 'origin', 'onPhoto', 'draftName', 'finalName', 'draftIngredients', 'finalIngredients',
   'draftAmount', 'finalAmount', 'finalAmountNumber', 'finalUnit', 'draftCooking', 'finalCooking',
   'draftSweetness', 'finalSweetness', 'leftover', 'oil', 'salt', 'sugar', 'plate', 'ratio', 'notes', 'kcal',
-  'aidsUsed', 'correctionCount', 'firstEditAt', 'lastEditAt', 'editSpanSec', 'dwellSec', 'overtime9', 'renameMoreUsed'];
+  'aidsUsed', 'correctionCount', 'firstEditAt', 'lastEditAt', 'editSpanSec', 'dwellSec', 'overtime9', 'renameMoreUsed',
+  // 12/21: AI 即時草稿（論文 Table 3）＋每個食材自己的量
+  'aiDraftMode', 'aiDraftModel', 'aiDraftSec', 'aiDraftTotalSec', 'aiDraftRetries', 'draftIngredientAmounts', 'leftoverGrams', 'leftoverApplied',
+  // 12/21: 誰新增了這道菜（Aid、打字／點選／語音／對話）、完成修改次數、這一餐按「完成」的時間
+  'addedAid', 'addedVia', 'editDoneCount', 'mealDoneAt',
+  // (12/21 階段 4) 食物資料庫對應，每個食材一段，用「、」連接（同 ingredients 的順序）
+  'ingredientFoodIds', 'ingredientFoodNames', 'ingredientMatchTypes', 'ingredientMatchVia', 'ingredientKcalSource'];
 function toDishCsv(list){
   const rows = [];
   for (const r of list){
@@ -171,7 +194,12 @@ function toDishCsv(list){
         aidsUsed: (d.aidsUsed || []).join('+'),
         correctionCount: (r.corrections || []).filter(c => c.dishNo === d.no && !c.netZero).length,
         firstEditAt: d.firstEditAt || '', lastEditAt: d.lastEditAt || '', editSpanSec: tm.editSpanSec, dwellSec: tm.dwellSec,
-        overtime9: tm.overtime ? '#9 逾時' : '', renameMoreUsed: d.renameMore === undefined ? '' : (d.renameMore ? 1 : 0) });
+        overtime9: tm.overtime ? '#9 逾時' : '', renameMoreUsed: d.renameMore === undefined ? '' : (d.renameMore ? 1 : 0),
+        ...aiDraftCols(r), draftIngredientAmounts: d.draft ? ingFull(dr.ingredients) : '',
+        leftoverGrams: numOr(d.leftoverGrams) != null ? d.leftoverGrams : '', leftoverApplied: d.leftoverGrams == null ? '' : (d.leftoverApplied ? 1 : 0),
+        addedAid: d.addedBy && d.addedBy.aid != null ? d.addedBy.aid : '', addedVia: d.addedBy && d.addedBy.via || '',
+        ...ingMatchCols(d),
+        editDoneCount: numOr(r.editDoneCount) != null ? r.editDoneCount : '', mealDoneAt: t.doneAt || '' });
     }
   }
   return toCsv(DISH_HEAD, rows);
@@ -179,7 +207,11 @@ function toDishCsv(list){
 
 // (b) one row per correction — the 修正紀錄表
 const CORR_HEAD = [...BASE_HEAD, 'seq', 'startAt', 'at', 'secFromStart', 'aid', 'aidName', 'via', 'dishNo', 'dishDraftName', 'dishName',
-  'field', 'from', 'to', 'infoType', 'biasType', 'hidden', 'confirmed', 'taps', 'netZero', 'renameMoreUsed', 'selectedDishNo', 'selectedDishName'];
+  'field', 'from', 'to', 'infoType', 'biasType', 'hidden', 'confirmed', 'taps', 'netZero', 'renameMoreUsed', 'selectedDishNo', 'selectedDishName',
+  // 12/21: 新增／替換／刪除食材與菜色 — 哪個 Aid、打字還是點選、換掉的與新的食材
+  'addedAid', 'addedVia', 'ingredientFrom', 'ingredient',
+  // (12/21 階段 4) 點選的搜尋畫面按確認時：matchType db/estimate/free、via search/near/browse/free、query、foodId
+  'matchType', 'matchVia', 'matchQuery', 'foodId'];
 function toCorrectionsCsv(list){
   const rows = [];
   for (const r of list){
@@ -190,7 +222,9 @@ function toCorrectionsCsv(list){
         dishNo: c.dishNo, dishDraftName: c.dishDraftName || '', dishName: c.dishName, field: c.field, from: c.from, to: c.to,
         infoType: cat.infoType || '', biasType: cat.biasType || '', hidden: c.hidden ? 1 : 0, confirmed: c.confirmed ? 1 : 0,
         taps: c.taps || 1, netZero: c.netZero ? 1 : 0, renameMoreUsed: c.field === 'name' && c.aid === 1 ? (c.moreUsed ? 1 : 0) : '',
-        selectedDishNo: c.selectedNo != null ? c.selectedNo : '', selectedDishName: c.selectedName || '' });
+        selectedDishNo: c.selectedNo != null ? c.selectedNo : '', selectedDishName: c.selectedName || '',
+        addedAid: c.addedAid != null ? c.addedAid : '', addedVia: c.addedVia || '', ingredientFrom: c.ingredientFrom || '', ingredient: c.ingredient || '',
+        matchType: c.matchType || '', matchVia: c.matchVia || '', matchQuery: c.matchQuery || '', foodId: c.foodId || '' });
     }
   }
   return toCsv(CORR_HEAD, rows);

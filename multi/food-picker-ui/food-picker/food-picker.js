@@ -5,6 +5,9 @@
  *                     onConfirm(payload), onCancel() })
  *
  * `foods` is the database (array of objects, see FoodPicker.fromCompact).
+ * PICTAMEAL 多模態版 (12/21) passes `api` instead: { search(q) → Promise<{total, items, near}>,
+ *   categories() → Promise<{groups}>, browse(path) → Promise<{path, groups, items, total}> } — the
+ *   database stays on the server (the teacher's 1000 items are private); ids may be strings.
  * Leave it out, or pass [], to run WITHOUT a database: the sheet then only lets
  * the user type a name, and onConfirm gets matchType "free".
  *
@@ -19,6 +22,8 @@
   /* ---------------- data helpers ---------------- */
   var MEASURED = { '公克(g)': '公克', '毫升(c.c.)': '毫升' };
   var FOODS = []; // set by open()
+  var API = null;  // set by open(): async server search instead of FOODS
+  var seen = {};   // id -> food, every row the server has shown in this sheet
 
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function squash(s) { return String(s).replace(/\s+/g, ''); }
@@ -133,15 +138,50 @@
   var ICON_CHECK = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>';
   var ICON_CHEV = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
 
-  var el, opts, st, input, body, bar;
+  var el, opts, st, input, body, bar, timer, token = 0;
 
-  function hasDb() { return FOODS.length > 0; }
+  function hasDb() { return !!API || FOODS.length > 0; }
+  var idEq = function (a, b) { return String(a) === String(b); };
+  function remember(list) { (list || []).forEach(function (f) { seen[String(f.id)] = f; }); return list || []; }
+  // server search, debounced; a late answer for an older query is dropped
+  function runSearch() {
+    clearTimeout(timer);
+    var q = squash(st.query);
+    if (!API || !q) { st.result = null; return; }
+    st.result = { q: q, loading: true };
+    var my = ++token;
+    timer = setTimeout(function () {
+      API.search(st.query.trim()).then(function (r) {
+        if (!el || my !== token) return;
+        st.result = { q: q, total: r.total || 0, items: remember(r.items), near: remember(r.near) };
+        render(true);
+      }, function () {
+        if (!el || my !== token) return;
+        st.result = { q: q, failed: true };
+        render(true);
+      });
+    }, 220);
+  }
+  function runBrowse() {
+    if (!API) return;
+    var my = ++token, path = st.path.slice();
+    st.view = { loading: true, path: path };
+    (path.length ? API.browse(path) : API.categories().then(function (r) { return { path: [], groups: r.groups, items: null }; })).then(function (v) {
+      if (!el || my !== token) return;
+      remember(v.items);
+      st.view = v;
+      if (v.path) st.path = v.path.slice();
+      render();
+    }, function () { if (el && my === token) { st.view = { failed: true, path: path }; render(); } });
+  }
 
   function open(o) {
     if (el) close();
     opts = o;
     FOODS = o.foods || [];
-    st = { query: '', browsing: false, path: [], sel: null, via: 'search' };
+    API = o.api || null;
+    seen = {};
+    st = { query: '', browsing: false, path: [], sel: null, via: 'search', result: null, view: null };
     el = document.createElement('div');
     el.className = 'pk is-enter';
     el.setAttribute('role', 'dialog');
@@ -165,39 +205,42 @@
       st.query = input.value;
       st.browsing = false;
       st.sel = null;
+      runSearch();
       render();
     });
     input.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } });
-    el.addEventListener('keydown', function (e) { if (e.key === 'Escape') cancel(); });
+    // Esc anywhere while the sheet is open (focus may be on <body> after a list re-renders)
+    document.addEventListener('keydown', onKey);
 
     render();
     requestAnimationFrame(function () { el.classList.remove('is-enter'); });
     setTimeout(function () { try { input.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }, 260);
   }
 
-  function close() { if (el) { el.remove(); el = null; } }
+  function onKey(e) { if (e.key === 'Escape' && el) cancel(); }
+  function close() { clearTimeout(timer); token++; document.removeEventListener('keydown', onKey); if (el) { el.remove(); el = null; } }
   function cancel() { var cb = opts && opts.onCancel; close(); if (cb) cb(); }
 
   function onClick(e) {
     var t = e.target.closest('[data-act],[data-id],[data-chip],[data-cat],[data-crumb]');
     if (!t || !el.contains(t)) return;
     if (t.dataset.act === 'close') return cancel();
-    if (t.dataset.act === 'clear') { input.value = ''; st.query = ''; st.sel = null; st.browsing = false; render(); input.focus(); return; }
-    if (t.dataset.act === 'browse') { st.browsing = true; st.path = []; st.sel = null; input.value = ''; st.query = ''; render(); return; }
+    if (t.dataset.act === 'clear') { input.value = ''; st.query = ''; st.sel = null; st.browsing = false; runSearch(); render(); input.focus(); return; }
+    if (t.dataset.act === 'browse') { st.browsing = true; st.path = []; st.sel = null; input.value = ''; st.query = ''; runSearch(); runBrowse(); render(); return; }
     if (t.dataset.act === 'search') { st.browsing = false; st.sel = null; render(); input.focus(); return; }
     if (t.dataset.act === 'free') { st.sel = { free: true }; st.via = 'free'; render(); return; }
     if (t.dataset.act === 'confirm') return confirm();
-    if (t.dataset.chip !== undefined) { input.value = t.dataset.chip; st.query = t.dataset.chip; st.sel = null; render(); input.focus(); return; }
-    if (t.dataset.cat !== undefined) { st.path = st.path.concat(t.dataset.cat); render(); body.scrollTop = 0; return; }
-    if (t.dataset.crumb !== undefined) { st.path = st.path.slice(0, Number(t.dataset.crumb)); render(); body.scrollTop = 0; return; }
+    if (t.dataset.chip !== undefined) { input.value = t.dataset.chip; st.query = t.dataset.chip; st.sel = null; runSearch(); render(); input.focus(); return; }
+    if (t.dataset.cat !== undefined) { st.path = st.path.concat(t.dataset.cat); runBrowse(); render(); body.scrollTop = 0; return; }
+    if (t.dataset.crumb !== undefined) { st.path = st.path.slice(0, Number(t.dataset.crumb)); runBrowse(); render(); body.scrollTop = 0; return; }
     if (t.dataset.id !== undefined) {
-      st.sel = { id: Number(t.dataset.id) };
+      st.sel = { id: t.dataset.id };
       st.via = t.dataset.via;
       render(true);
     }
   }
 
-  function foodById(id) { return FOODS.filter(function (x) { return x.id === id; })[0]; }
+  function foodById(id) { return API ? seen[String(id)] : FOODS.filter(function (x) { return idEq(x.id, id); })[0]; }
 
   function confirm() {
     if (!st.sel) return;
@@ -218,9 +261,10 @@
   }
 
   function rowHtml(f, via, at, span) {
-    var sel = st.sel && st.sel.id === f.id;
-    var nm = span ? highlight(f.name, at, span) : esc(f.name);
-    return '<li><button type="button" class="pk-row' + (sel ? ' is-sel' : '') + '" data-id="' + f.id + '" data-via="' + via + '" aria-pressed="' + (sel ? 'true' : 'false') + '">' +
+    var sel = st.sel && idEq(st.sel.id, f.id);
+    if (API && via !== 'browse' && at == null) { var qq = squash(st.query), ii = squash(f.name).indexOf(qq); if (qq && ii >= 0) { at = ii; span = qq.length; } }
+    var nm = (span ? highlight(f.name, at, span) : esc(f.name)) + (f.alias ? '<small class="pk-alias">（又稱 ' + esc(f.alias) + '）</small>' : '');
+    return '<li><button type="button" class="pk-row' + (sel ? ' is-sel' : '') + '" data-id="' + esc(f.id) + '" data-via="' + via + '" aria-pressed="' + (sel ? 'true' : 'false') + '">' +
       '<span><span class="pk-row-name">' + nm + '</span><span class="pk-row-meta">' + esc(metaLine(f)) + '</span></span>' +
       '<span class="pk-row-check">' + ICON_CHECK + '</span></button></li>';
   }
@@ -255,6 +299,8 @@
     } else if (!q) {
       html = (chips ? '<p class="pk-note"><b>建議的名稱</b>，點一下就會幫你搜尋：</p><div class="pk-chips">' + chips + '</div>' : '') +
         browseLink('用分類找', '不知道名稱時，一層一層點選');
+    } else if (API) {
+      html = apiResultHtml(q);
     } else {
       var hits = searchByName(q);
       if (hits.length) {
@@ -277,10 +323,28 @@
     renderBar();
   }
 
+  function apiResultHtml(q) {
+    var r = st.result;
+    if (!r || r.loading) return '<p class="pk-note">搜尋中…</p>';
+    if (r.failed) return '<p class="pk-note">連線有點慢，請再打一次字，或直接用自己輸入的名稱。</p>' + freeRow();
+    if (r.items.length) {
+      return '<p class="pk-note">找到 <b>' + r.total + '</b> 項' + (r.total > r.items.length ? '，只顯示前 ' + r.items.length + ' 項，多打幾個字可以縮小範圍' : '，請點選正確的那一項') + '</p>' +
+        '<ul class="pk-list">' + r.items.map(function (f) { return rowHtml(f, 'search'); }).join('') + '</ul>' + freeRow();
+    }
+    if (r.near.length) {
+      return '<p class="pk-note">找不到「<b>' + esc(q) + '</b>」。你是不是要找下面這些？選一個，<b>名稱仍保留你輸入的</b>，熱量用它來估算：</p>' +
+        '<ul class="pk-list">' + r.near.map(function (f) { return rowHtml(f, 'near'); }).join('') + '</ul>' + freeRow();
+    }
+    return '<div class="pk-empty">找不到「<b>' + esc(q) + '</b>」。<br>你可以直接用這個名稱，或改用分類找。</div>' + freeRow() +
+      '<div class="pk-free-wrap">' + browseLink('用分類找', '一層一層點選') + '</div>';
+  }
+
   function browseHtml() {
-    var v = browseView(st.path);
+    var v = API ? st.view : browseView(st.path);
+    if (API && (!v || v.loading)) return '<button type="button" class="pk-biglink" data-act="search" style="min-height:48px;margin-bottom:10px">回到文字搜尋</button><p class="pk-note">載入中…</p>';
+    if (API && v.failed) return '<button type="button" class="pk-biglink" data-act="search" style="min-height:48px;margin-bottom:10px">回到文字搜尋</button><p class="pk-note">連線有點慢，請再點一次分類。</p>';
     var labels = [];
-    v.path.forEach(function (p, i) { if (labels.length === 0 || labels[labels.length - 1].label !== p) labels.push({ label: p, upto: i + 1 }); });
+    v.path.forEach(function (p, i) { if (!p) return; if (labels.length === 0 || labels[labels.length - 1].label !== p) labels.push({ label: p, upto: i + 1 }); });
     var crumbs = '<button type="button" class="pk-crumb" data-crumb="0">全部分類</button>' +
       labels.map(function (c, i) {
         var last = i === labels.length - 1 && !v.groups;
@@ -289,11 +353,12 @@
     var head = '<button type="button" class="pk-biglink" data-act="search" style="min-height:48px;margin-bottom:10px">回到文字搜尋</button><div class="pk-crumbs">' + crumbs + '</div>';
     if (v.groups) {
       return head + '<ul class="pk-list">' + v.groups.map(function (g) {
-        return '<li><button type="button" class="pk-biglink" data-cat="' + esc(g.label) + '"><div>' + esc(g.label) + ' <span class="pk-count" style="display:inline">· ' + g.count + ' 項</span></div>' + ICON_CHEV + '</button></li>';
+        return '<li><button type="button" class="pk-biglink" data-cat="' + esc(g.label) + '"><div>' + esc(g.label || '其他') + ' <span class="pk-count" style="display:inline">· ' + g.count + ' 項</span></div>' + ICON_CHEV + '</button></li>';
       }).join('') + '</ul>';
     }
     var items = v.items.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'zh-Hant'); });
-    return head + '<p class="pk-note">共 <b>' + items.length + '</b> 項，請點選正確的那一項</p><ul class="pk-list">' + items.map(function (f) { return rowHtml(f, 'browse'); }).join('') + '</ul>';
+    var total = v.total != null ? v.total : items.length;
+    return head + '<p class="pk-note">共 <b>' + total + '</b> 項' + (total > items.length ? '，只顯示前 ' + items.length + ' 項，可以改用文字搜尋' : '，請點選正確的那一項') + '</p><ul class="pk-list">' + items.map(function (f) { return rowHtml(f, 'browse'); }).join('') + '</ul>';
   }
 
   function renderBar() {
@@ -301,7 +366,9 @@
       bar.innerHTML = '<button type="button" class="pk-btn pk-btn-primary" disabled>確認</button><p class="pk-hint">' + esc(hasDb() ? '請先點選一個食物' : '請先輸入名稱') + '</p>';
       return;
     }
-    var label = st.sel.free ? st.query.trim() : foodById(st.sel.id).name;
+    var picked = st.sel.free ? null : foodById(st.sel.id);
+    if (!st.sel.free && !picked) { st.sel = null; return renderBar(); }
+    var label = st.sel.free ? st.query.trim() : picked.name;
     var verb = opts.confirmVerb || '改成';
     var est = !st.sel.free && st.via === 'near';
     var btn = est ? '確認用「' + label + '」估算' : '確認' + verb + '「' + label + '」';
