@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PICTAMEAL 改菜名・食物搜尋 互動示意</title>
+<meta name="claude:search" content="A clickable phone-sized mockup of a Traditional Chinese food diary screen. The user taps a dish, taps rename, then searches a food database by typing a name or browsing categories, and confirms an item. A second tab holds an integration spec for developers: screen states, the data returned on confirm, search rules and sizing. Also known as a food picker or autocomplete UI prototype.">
+<style>
+:root{
+  --bg:#f6f4fb; --surface:#fff; --ink:#221c35; --ink-soft:#6b6480;
+  --purple:#6d4fe0; --purple-deep:#4e2fc9; --purple-soft:#eeeaff;
+  --teal:#0e8f6c; --teal-soft:#dcf5ec; --coral:#d9442f; --sunshine:#ffc857; --line:#e4e0f0;
+  /* sizing standard from style.css (elderly-friendly) */
+  --tap:48px; --text-sm:16px; --text-base:17px; --text-md:18px; --text-lg:20px;
+  --font:system-ui,-apple-system,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--font);background:var(--bg);color:var(--ink);font-size:var(--text-base);line-height:1.5}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--purple);outline-offset:2px}
+mark{background:var(--sunshine);color:var(--ink);border-radius:3px;padding:0 1px}
+
+/* ---------- page chrome ---------- */
+.top{max-width:1100px;margin:0 auto;padding:20px 16px 0}
+.top h1{margin:0 0 4px;font-size:22px}
+.top p{margin:0;color:var(--ink-soft);font-size:var(--text-sm)}
+.tabs{display:flex;gap:8px;margin:16px 0 0;border-bottom:2px solid var(--line)}
+.tab{border:0;background:none;padding:12px 16px;font-size:var(--text-base);font-weight:600;color:var(--ink-soft);border-bottom:3px solid transparent;margin-bottom:-2px;min-height:var(--tap)}
+.tab[aria-selected="true"]{color:var(--purple-deep);border-bottom-color:var(--purple)}
+main{max-width:1100px;margin:0 auto;padding:20px 16px 48px}
+.stage{display:grid;grid-template-columns:minmax(0,390px) minmax(0,1fr);gap:28px;align-items:start;justify-content:center}
+@media(max-width:820px){.stage{grid-template-columns:minmax(0,1fr)}}
+
+/* ---------- phone frame ---------- */
+.phone{position:relative;width:100%;max-width:390px;height:min(800px,calc(100dvh - 160px));min-height:640px;margin:0 auto;background:var(--bg);border:10px solid #2a2438;border-radius:40px;overflow:hidden;box-shadow:0 18px 40px rgba(34,28,53,.22)}
+@media(max-width:480px){
+  .top,main{padding-left:0;padding-right:0}
+  .top h1,.top p,.tabs{margin-left:16px;margin-right:16px}
+  .top{padding-top:10px}
+  .top h1{font-size:18px}
+  .top p{display:none}
+  .tabs{margin-top:6px}
+  .tab{padding:6px 12px}
+  .phone{border:0;border-radius:0;box-shadow:none;max-width:none;height:calc(100dvh - 122px);min-height:560px}
+}
+.screen{position:absolute;inset:0;overflow-y:auto;background:var(--bg);padding-bottom:24px}
+.appbar{display:flex;align-items:center;justify-content:space-between;padding:14px 16px 8px}
+.appbar h2{margin:0;font-size:22px}
+.badge{font-size:var(--text-sm);background:var(--teal-soft);color:#0a6b50;border-radius:99px;padding:4px 12px;font-weight:600}
+
+.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:4px 16px 12px}
+.mode{border:2px solid var(--line);background:var(--surface);border-radius:12px;min-height:var(--tap);font-size:var(--text-sm);font-weight:600;padding:6px 4px}
+.mode[aria-pressed="true"]{background:var(--purple);border-color:var(--purple);color:#fff}
+.mode[disabled]{color:var(--ink-soft);cursor:not-allowed;background:#f1eff7}
+
+.photo{position:relative;margin:0 16px;height:200px;border-radius:14px;overflow:hidden;background:#d9c7a3}
+.photo svg{position:absolute;inset:0;width:100%;height:100%}
+.pin{position:absolute;width:var(--tap);height:var(--tap);margin:-24px 0 0 -24px;border-radius:50%;border:3px solid #fff;background:var(--purple);color:#fff;font-weight:700;font-size:20px;box-shadow:0 2px 8px rgba(0,0,0,.35);display:grid;place-items:center;padding:0}
+.pin.is-done{background:var(--teal)}
+.photo-note{position:absolute;right:8px;bottom:6px;font-size:13px;background:rgba(0,0,0,.55);color:#fff;border-radius:6px;padding:1px 8px}
+
+.dishlist{list-style:none;margin:12px 16px 0;padding:0;display:grid;gap:10px}
+.dish{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;width:100%;text-align:left;background:var(--surface);border:2px solid var(--line);border-radius:14px;padding:12px 14px;min-height:64px}
+.dish-no{width:36px;height:36px;border-radius:50%;background:var(--purple);color:#fff;font-weight:700;font-size:var(--text-md);display:grid;place-items:center}
+.dish-no.is-done{background:var(--teal)}
+.dish-name{font-size:var(--text-md);font-weight:700;display:block}
+.dish-sub{font-size:var(--text-sm);color:var(--ink-soft);display:block}
+.dish-kcal{font-size:var(--text-md);font-weight:700;text-align:right}
+.dish-kcal small{display:block;font-size:13px;font-weight:500;color:var(--ink-soft)}
+.pending{color:#8a5a00;font-size:var(--text-sm);font-weight:600}
+
+/* dish card */
+.back{display:inline-flex;align-items:center;gap:6px;border:0;background:none;color:var(--purple-deep);font-weight:600;font-size:var(--text-base);min-height:var(--tap);padding:0 16px}
+.card{background:var(--surface);border:2px solid var(--line);border-radius:16px;margin:4px 16px 0;padding:16px}
+.card h3{margin:0;font-size:24px;line-height:1.3}
+.card .sub{color:var(--ink-soft);font-size:var(--text-sm);margin:2px 0 0}
+.dbtag.est{background:#fff3d6;color:#6b4800}
+.dbtag{display:inline-flex;align-items:center;gap:6px;margin-top:10px;background:var(--teal-soft);color:#0a6b50;border-radius:10px;padding:6px 12px;font-size:var(--text-sm);font-weight:600}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.btn{min-height:var(--tap);border-radius:12px;border:2px solid var(--purple);background:var(--surface);color:var(--purple-deep);font-weight:700;font-size:var(--text-md);padding:8px 12px}
+.btn-primary{background:var(--purple);color:#fff}
+.btn[disabled]{border-color:var(--line);background:#f1eff7;color:var(--ink-soft);cursor:not-allowed}
+.btn small{display:block;font-size:13px;font-weight:500}
+.actions.one{grid-template-columns:1fr}
+.warnline{margin:10px 0 0;color:#8a5a00;font-size:var(--text-sm);font-weight:600}
+.linkbtn{display:block;width:100%;margin-top:20px;min-height:var(--tap);border:2px dashed #cfc5f7;background:none;border-radius:12px;color:var(--purple-deep);font-weight:700;font-size:var(--text-base);padding:8px 12px}
+.sec-title{margin:18px 0 8px;font-size:var(--text-base);font-weight:700}
+.tabs2{display:flex;flex-wrap:wrap;gap:6px;margin-top:20px;align-items:flex-end}
+.tab2{position:relative;min-height:var(--tap);padding:6px 14px;border:2px solid #cfc5f7;border-bottom:0;border-radius:12px 12px 0 0;background:#f6f3ff;color:var(--ink-soft);font-weight:700;font-size:var(--text-md)}
+.tab2.on{background:var(--purple-soft);color:var(--purple-deep);border-color:#b8a9f3}
+.mk{display:inline-block;width:10px;height:10px;border-radius:50%;margin-left:8px;vertical-align:middle}
+.mk.ok{background:var(--teal)}
+.mk.no{background:#e0a800}
+.tabpanel2{background:var(--purple-soft);border:2px solid #b8a9f3;border-radius:0 14px 14px 14px;padding:22px 16px 26px;margin-top:-2px}
+.panel-title{margin:26px 0 14px;font-size:20px;font-weight:700;text-align:center}
+.statusrow + .panel-title{margin-top:28px}
+.panel-note{margin:8px 0 0;font-size:var(--text-sm);color:var(--ink-soft)}
+.statusrow{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.stat{flex:1 1 100%;font-size:var(--text-sm);font-weight:700}
+.stat.ok{color:#0a6b50}
+.stat.no{color:#8a5a00}
+.stat.est{color:#8a5a00}
+.statusrow .btn{flex:1 1 auto;min-height:56px;font-size:18px}
+.stepper{display:flex;align-items:center;justify-content:center;gap:24px;margin:8px 0 26px}
+.step{width:72px;height:72px;border-radius:50%;border:2px solid var(--purple);background:var(--surface);color:var(--purple-deep);font-size:36px;line-height:1;padding:0;display:grid;place-items:center}
+.step[disabled]{border-color:#cfc5f7;color:#b8a9f3;background:#f1edff;cursor:not-allowed}
+.stepval{min-width:104px;text-align:center;font-size:36px;font-weight:800}
+.unitrow{display:flex;flex-wrap:wrap;gap:12px}
+.unitrow.center{justify-content:center}
+.u{min-width:60px;min-height:60px;display:grid;place-items:center;padding:0 16px;border-radius:12px;background:var(--surface);border:2px solid var(--line);color:var(--ink);font-weight:700;font-size:20px}
+.u.sel{background:var(--purple);border-color:var(--purple);color:#fff}
+.u small{display:block;font-size:13px;font-weight:600}
+.otherwrap{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:start}
+.otherkeys{display:grid;gap:8px}
+.otherkeys{gap:12px}
+.otherkeys .u{min-height:64px}
+.otherbody .panel-title{margin-top:0}
+
+.toast{position:absolute;left:16px;right:16px;bottom:18px;background:#221c35;color:#fff;border-radius:12px;padding:12px 16px;font-size:var(--text-base);z-index:9}
+
+/* ---------- side panel ---------- */
+.side{display:grid;gap:16px}
+.panel{background:var(--surface);border:2px solid var(--line);border-radius:16px;padding:16px}
+.panel h3{margin:0 0 8px;font-size:var(--text-md)}
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.steps li{display:grid;grid-template-columns:32px 1fr;gap:10px;align-items:start;padding:8px;border-radius:10px;color:var(--ink-soft)}
+.steps li b{width:32px;height:32px;border-radius:50%;background:var(--line);color:var(--ink);display:grid;place-items:center}
+.steps li.on{background:var(--purple-soft);color:var(--ink)}
+.steps li.on b{background:var(--purple);color:#fff}
+.steps li.done b{background:var(--teal);color:#fff}
+pre{margin:0;background:#1d1830;color:#e9e4ff;border-radius:12px;padding:14px;overflow:auto;font-size:13.5px;line-height:1.55;max-height:340px}
+.reset{min-height:var(--tap);border:2px solid var(--line);background:var(--surface);border-radius:12px;padding:6px 16px;font-weight:600}
+
+/* ---------- spec tab ---------- */
+.spec{max-width:820px;margin:0 auto}
+.spec h2{font-size:22px;margin:32px 0 8px}
+.spec h2:first-child{margin-top:8px}
+.spec h3{font-size:var(--text-md);margin:20px 0 6px}
+.spec p,.spec li{font-size:var(--text-base)}
+.spec table{width:100%;border-collapse:collapse;margin:8px 0 12px;background:var(--surface);border:2px solid var(--line);border-radius:12px;overflow:hidden;font-size:var(--text-sm)}
+.spec th,.spec td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}
+.spec th{background:var(--purple-soft);color:var(--purple-deep)}
+.spec code{background:#efecf8;border-radius:5px;padding:1px 6px;font-size:.92em;overflow-wrap:anywhere}
+.spec{overflow-wrap:break-word}
+.spec pre code{background:none;padding:0}
+.scroll-x{overflow-x:auto}
+.callout{background:var(--teal-soft);border-radius:12px;padding:12px 16px;color:#06563f}
+.callout.warn{background:#fff3d6;color:#6b4800}
+</style>
+<link rel="stylesheet" href="../food-picker/food-picker.css">
+</head>
+<body>
+<div class="top">
+  <h1>PICTAMEAL 改菜名・食物搜尋 互動示意</h1>
+  <p>範圍：只做「改菜名 → 文字搜尋／分類瀏覽 → 選到資料庫品項」。份量與熱量加總是下一步，不在這份示意內。</p>
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" id="tab-demo" aria-selected="true" aria-controls="view-demo">互動示意</button>
+    <button class="tab" role="tab" id="tab-spec" aria-selected="false" aria-controls="view-spec">給 TA 的整合說明</button>
+  </div>
+</div>
+
+<main>
+<!-- ===================== INTERACTIVE DEMO ===================== -->
+<section id="view-demo" role="tabpanel" aria-labelledby="tab-demo">
+  <div class="stage">
+    <div class="phone" id="phone" aria-label="手機畫面示意"></div>
+    <aside class="side">
+      <div class="panel">
+        <h3>目前走到哪一步</h3>
+        <ol class="steps" id="steps"></ol>
+      </div>
+      <div class="panel">
+        <h3>按下「確認」時，畫面會回傳給你們的資料</h3>
+        <pre id="payload">（還沒有選擇。照左邊的步驟操作一次就會出現。）</pre>
+      </div>
+      <div><button class="reset" id="resetBtn" type="button">重新開始示意</button></div>
+    </aside>
+  </div>
+</section>
+
+<!-- ===================== SPEC ===================== -->
+<section id="view-spec" role="tabpanel" aria-labelledby="tab-spec" hidden>
+<div class="spec">
+  <h2>1. 這份文件要解決什麼</h2>
+  <p>現有「點選」流程裡，使用者點到某一道菜（例如 5 號「高麗菜培根黑木耳」）後可以按「改菜名」。這份設計把「改菜名」變成：<b>用打字搜尋資料庫，點選一個確定的品項</b>。選定之後，後續的份量、熱量計算才有可靠的對象。</p>
+  <div class="callout"><b>本次範圍：</b>改菜名 → 搜尋／瀏覽 → 確認品項 → 回到菜卡。<br><b>不在範圍：</b>份量換算成熱量、熱量與營養加總、語音、對話模式、吃剩比例。份量、烹調、其他三個面板在示意頁裡照現有樣子畫出來，只是為了顯示新增的部分放在哪裡。</div>
+
+  <h2>2. 流程</h2>
+  <ol>
+    <li>系統帶入名稱後（例如照片辨識的結果），先用<b>完全相同的名稱</b>去資料庫找：找到就自動確認；同名有好幾筆（例如「白飯」「培根」各有 2 筆）時，<b>系統自己選一筆，不問使用者</b>：優先選以「碗、片、個」這類生活單位計量、又有換算公克資料的那一筆（因為使用者習慣這樣想份量，也仍可換成克）；沒有才需要搜尋。選錯的話，使用者按「名稱不對？改菜名」，搜尋結果會把同名的幾筆都列出來。<b>名稱本來就對的使用者，不必先改菜名，可以直接調份量。</b></li>
+    <li>總覽畫面：點照片上的圓點，或下方清單的某一道菜。</li>
+    <li>菜卡畫面：下方是這道菜的<b>食材分頁</b>。點一個分頁，再按「改菜名」，只改那一個食材；按「＋加食材」新增。單一食物的菜沒有分頁，直接按「改菜名」。兩個入口開同一個搜尋畫面。</li>
+    <li>搜尋畫面：打字，或按「用分類找」一層一層點。點一個品項，它會被標示，下方出現「確認…」。</li>
+    <li>按確認：搜尋畫面收起，回到菜卡，該食材顯示綠色「已確認」，下方單位按鈕跟著縮減。</li>
+    <li>資料庫裡找不到時：可以「直接使用我輸入的名稱」，這個食材仍可記錄，只是沒有熱量資料。</li>
+    <li>菜卡上<b>沒有整道菜的「改份量」</b>：份量只在每個食材分頁裡調整（下一步）。</li>
+  </ol>
+
+  <h2>3. 混合菜（一道菜有多種食材）</h2>
+  <p>資料庫裡沒有「高麗菜培根黑木耳」這種組合，所以<b>不能拿整串菜名去比對</b>。資料模型改成：</p>
+  <pre><code>dish        = { no, ingredients: [ ... ] }
+ingredient  = { name, match: 資料庫品項 | null, portion (下一步) }</code></pre>
+  <ul>
+    <li>單一食物的菜（白飯、炸雞腿）就是只有 1 個食材的菜，菜卡版面與混合菜<b>完全相同</b>：一排分頁「食材… ｜ 烹調 ｜ 其他」，下面是面板。</li>
+    <li>資料庫對應、份量、熱量都放在<b>食材</b>這一層；整道菜的熱量 = 各食材加總（下一步）。</li>
+    <li>菜名不另外存，就是各食材名稱自動串起來；改了某個食材，菜名會跟著更新。因此<b>混合菜的菜卡上沒有整道菜的「改菜名」按鈕</b>，要改就改食材。</li>
+  </ul>
+  <h3>食材分頁的操作</h3>
+  <ul>
+    <li><b>改菜名</b>：只影響該食材（單一食物的菜，就是改這道菜）。</li>
+    <li><b>＋加食材</b>：新增一個食材。</li>
+    <li><b>移除這個食材</b>：至少要留 1 個，只剩 1 個時按鈕停用。</li>
+  </ul>
+  <h3>菜卡上現有的面板（照現有程式保留，本次沒有改動）</h3>
+  <p>示意頁把你們現有的三個面板照原樣畫進去，讓 TA 看出新增的部分只有「改菜名」那一排。分頁的順序是：各食材分頁 → 「烹調：xx」→「其他」。</p>
+  <div class="scroll-x"><table>
+    <tr><th>分頁</th><th>內容</th><th>對熱量的影響</th></tr>
+    <tr><td>食材（高麗菜…）</td><td>「xx 的份量」：−／＋（每次 ½）、「未填」、單位按鈕。<b>新增</b>：上方一排狀態列（已確認・分類・基準量）與「改菜名」「移除這個食材」。</td><td>份量是熱量的依據（下一步接上計算）。</td></tr>
+    <tr><td>烹調：煮</td><td>炒、炸、蒸、煮、烤、滷、煎、燉、生食，單選。</td><td>會影響熱量。換算規則沿用現有系統；示意頁沒有計算。</td></tr>
+    <tr><td>其他</td><td>左邊「油、鹽、糖」三個按鈕，點了才在右邊出現選項；沒點時顯示「點左邊的「油、鹽、糖」修改。」</td><td>依現有系統的規則（油、鹽、糖如何影響熱量與營養素）；示意頁沒有計算。</td></tr>
+  </table></div>
+  <div class="callout warn"><b>示意頁裡「油」的選項（少油／正常／多油）是我自己放的占位</b>，因為截圖裡看不到現有的選項。鹽、糖的選項取自本專案熱量原型。實作時請直接沿用現有程式的選項。</div>
+  <h3>單位按鈕跟著品項變</h3>
+  <p>食材對應到資料庫品項後，單位按鈕只留下能換算的：資料庫單位是碗、份、片…的品項，可用「該單位」，以及「克」（品項有 <code>refWeightG</code> 才有，約有 122 筆沒有）；單位本身是公克或毫升的品項，只有「克」或「毫升」。還沒對應時全部列出，並提示「選好之後只會留下能換算的」。</p>
+  <p>換品項時，已填的份量如果單位仍可用就保留，否則回到「未填」並提示一句（這部分等做份量那一步再實作）。</p>
+
+  <h2>4. 元件介面（示意頁裡 <code>FoodPicker</code> 就是照這個寫的）</h2>
+  <p>元件是獨立的兩個檔案：<code>food-picker.js</code>、<code>food-picker.css</code>（class 都以 <code>pk</code> 開頭，不會和你們的 CSS 衝突）。完整的接法（有／沒有資料庫兩種）、接進現有介面的步驟和檢查清單，請看套件裡的 <code>README.md</code>。</p>
+  <pre><code>FoodPicker.open({
+  root,            // 要掛載的容器（手機畫面的最外層）
+  foods,           // 資料庫陣列。不傳或傳 [] ＝ 沒有資料庫：只能打字改名，matchType 一定是 "free"
+  title,           // 標題，例如「改菜名」「加一個食材」
+  currentName,     // 目前的名稱，顯示在輸入框上方（新增食材時留空）
+  suggestions,     // 建議字詞（系統帶入的名稱，例如照片辨識的結果），顯示成可點的按鈕
+  confirmVerb,     // 確認鈕動詞，預設「改成」；新增用「加入」
+  dbHint,          // 選到資料庫品項時，確認鈕下方的提醒（例如「會取代全部 3 個食材」）
+  freeLabel(q),    // 「直接使用我輸入的…」那一列的文字
+  freeHint,        // 該列與確認鈕下方的說明
+  context,         // 原樣帶回 onConfirm，例如 { dishNo: 5, scope: "ingredient", index: 0 }
+  onConfirm(payload),
+  onCancel()
+})</code></pre>
+  <h3>onConfirm 回傳的資料</h3>
+  <div class="scroll-x"><table>
+    <tr><th>欄位</th><th>說明</th></tr>
+    <tr><td><code>matchType</code></td><td><code>"db"</code> 選到資料庫品項；<code>"estimate"</code> 使用者點的是「相近」清單裡的項目，<b>名稱保留使用者輸入的，熱量借用該品項估算</b>（<code>name</code> = 使用者輸入，<code>food</code> = 被借用的品項）；<code>"free"</code> 使用者自行輸入的名稱（沒有營養資料）。畫面上估算的食材要標示「以『xxx』估算」，不能顯示成準確值。</td></tr>
+    <tr><td><code>food</code></td><td>只在 <code>db</code> 時有。內容是 foods.json 的那一筆（id、name、category、subCategory、detailCategory、unit、kcal、refWeightG）。下一步算份量就靠 <code>food.id</code> 回查。</td></tr>
+    <tr><td><code>name</code></td><td>要顯示在菜卡上的名稱。<code>db</code> 時等於 <code>food.name</code>。</td></tr>
+    <tr><td><code>basisLabel</code></td><td>基準量的文字，例如「每 1 碗」「每 100 公克」。</td></tr>
+    <tr><td><code>via</code></td><td><code>auto</code>（名稱完全相同，系統自動確認）、<code>search</code>（名稱包含輸入文字）、<code>near</code>（相近結果）、<code>browse</code>（分類瀏覽）、<code>free</code>。方便之後看使用者怎麼找的。</td></tr>
+    <tr><td><code>query</code></td><td>最後輸入框裡的文字。</td></tr>
+    <tr><td><code>context</code></td><td>開啟時給的 context，原樣帶回。示意頁用 <code>scope</code> 區分兩種入口：<code>ingredient</code>（改某個食材的名稱，帶 <code>index</code>）、<code>add</code>（加食材）。</td></tr>
+  </table></div>
+
+  <h2>5. 搜尋畫面的各種狀態</h2>
+  <div class="scroll-x"><table>
+    <tr><th>狀態</th><th>畫面</th></tr>
+    <tr><td>剛打開，沒輸入</td><td>顯示建議字詞按鈕（高麗菜、培根、黑木耳）和「用分類找」大按鈕。輸入框自動取得焦點。</td></tr>
+    <tr><td>輸入中，有結果</td><td>「找到 N 項」＋清單。輸入的字用黃色標示。最多顯示 60 項，超過會提示再多打幾個字。</td></tr>
+    <tr><td>輸入中，沒有包含該文字的名稱</td><td>先說「找不到『xxx』」，再列最多 5 項「你是不是要找」（見第 6 節的條件，例如「紫米飯」會列出糙米飯、黑糯米飯，不會列出「紫米酒釀」）。選一個之後確認鈕變成「確認用『黑糯米飯』估算」，名稱仍是使用者輸入的。</td></tr>
+    <tr><td>完全沒有結果</td><td>「資料庫沒有『xxx』」，提供「直接使用我輸入的名稱」和「用分類找」。</td></tr>
+    <tr><td>點選了一個品項</td><td>該列變紫色並打勾；底部出現「確認改成『xxx』」。尚未選時，確認按鈕是灰的，旁邊寫「請先點選一個品項」。</td></tr>
+    <tr><td>分類瀏覽</td><td>麵包屑＋分類清單（附品項數），到最後一層才顯示品項。只有一個分支的層級會自動跳過。</td></tr>
+  </table></div>
+  <p><b>為什麼要「點選＋確認」兩步：</b>長輩單手點擊容易點錯列，而品項一旦選錯，後面的熱量全都會錯。多一次確認的成本比選錯小。</p>
+
+  <h2>6. 搜尋規則</h2>
+  <ol>
+    <li>輸入文字去掉所有空白後比對。</li>
+    <li>名稱「包含」輸入文字才算符合。排序：完全相同 → 開頭相同 → 其他；同一級裡名稱短的在前（「高麗菜」排在「高麗菜生煎包」前面）。</li>
+    <li>一筆都沒有，才找「相近」的：與輸入文字的<b>最長共同連續字串 ≥ 2 個字、至少涵蓋輸入文字的三分之二，而且結尾的字相同</b>（同一類食物，例如都是「飯」），最多 5 筆。這樣「紫米飯」不會誤列「紫米酒釀」。沒有符合的就不顯示這一區，只留「直接用我輸入的名稱」。</li>
+    <li><b>絕不自動選擇。</b>即使只有一筆結果，也要使用者自己點。</li>
+    <li>每一列都要顯示分類與基準量，因為同名品項會有多筆（例如「培根」有「每 1 片」與「每 100 公克」兩筆，熱量差很多）。</li>
+  </ol>
+
+  <h2>7. 尺寸規範（沿用 style.css 的長輩友善標準）</h2>
+  <div class="scroll-x"><table>
+    <tr><th>元件</th><th>規格</th></tr>
+    <tr><td>所有可點擊元素</td><td>高度至少 48px</td></tr>
+    <tr><td>搜尋輸入框</td><td>高 56px，字 20px</td></tr>
+    <tr><td>結果列</td><td>最小高 64px；品項名 20px 粗體；分類與基準量 16px</td></tr>
+    <tr><td>按鈕</td><td>字 18px；底部確認鈕高 56px</td></tr>
+    <tr><td>輔助說明文字</td><td>不小於 16px（標籤徽章 13px 僅限純裝飾）</td></tr>
+    <tr><td>顏色</td><td>沿用 <code>--purple</code> 主按鈕、<code>--teal</code> 完成狀態、<code>--line</code> 邊框，直接取自 style.css 的 :root</td></tr>
+  </table></div>
+
+  <h2>8. 資料</h2>
+  <ul>
+    <li>資料來源：<code>data/foods.json</code>（3180 筆，21 個主要分類）。搜尋畫面只用其中的 id、name、category、subCategory、detailCategory、unit、kcal、refWeightG。</li>
+    <li>基準量文字：單位是「公克」或「毫升」時寫成「每 {refWeightG} 公克／毫升」，其他單位（碗、份、個…）寫成「每 1 {單位}」。</li>
+    <li>主要分類名稱要經過 <code>settings.js</code> 的 <code>normalizeCategory</code>（把「傳統地方小吃」併進「傳統/地方小吃」），否則會多出一個重複分類。示意頁用 <code>data/build-picker-data.js</code> 預先處理好。</li>
+    <li>資料庫已知問題：「鵪鶉蛋」熱量疑似原始資料誤植（3.4 kcal，實際約 15），尚未更正。</li>
+  </ul>
+
+  <h2>9. 之後接份量時</h2>
+  <p>本次回傳的 <code>food.id</code> 與 <code>food.unit</code> 已足夠。每個食材分頁裡的 −／＋ 與單位按鈕就接在這裡，結果存在該食材上，整道菜再加總。<b>注意</b>：熱量原型的 <code>PictaMealFoodMatch.calculateNutrition</code>（foodMatch.js）對碗、份、個用的是 XS–XL 尺寸倍數，不是數量，只有公克、毫升是「實際輸入量 ÷ 基準量」，所以不能直接套用，要另外算。建議算法與套件 README 第 9 節相同。</p>
+  <div class="callout warn"><b>需要 TA 確認：</b>混合菜名稱拆成食材清單，現在是誰產生的？（AI 直接回傳食材陣列，還是前端把菜名切開。）改菜名之後，食材分頁是依新名稱重建，還是維持原樣？這份設計假設「食材清單是獨立資料，菜名只是顯示用」；如果現有程式是由菜名推出分頁，要改成先有食材清單、再由它組出菜名。</div>
+</div>
+</section>
+</main>
+
+<script src="../data/foods.compact.js"></script>
+<script src="../food-picker/food-picker.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  /* ---------------- data ---------------- */
+  // The picker itself lives in food-picker.js. This page only needs the database and a few helpers.
+  var FOODS = FoodPicker.fromCompact(window.PICTAMEAL_FOODS_COMPACT);
+  var MEASURED = FoodPicker.MEASURED;
+  var basisLabel = FoodPicker.basisLabel;
+  var unitsFor = FoodPicker.unitsFor;
+  function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function squash(s) { return s.replace(/\s+/g, ''); }
+  var ICON_CHECK = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>';
+
+  /* ---------------- host app (the mockup of the existing screens) ----------------
+     Model: a dish = display name + list of ingredients. DB matching, portion and
+     kcal live on the ingredient. A single-food dish (白飯) is a dish with 1 ingredient. */
+  var phone = document.getElementById('phone');
+  var payloadEl = document.getElementById('payload');
+  var stepsEl = document.getElementById('steps');
+  var UNIT_ALL = ['份', '個', '顆', '片', '條', '匙', '克'];
+
+  function mkIng(name) { return { name: name, match: null, free: false, qty: null, unit: null }; }
+  function mkDish(o) { o.tab = 'ing'; o.other = { '油': null, '鹽': null, '糖': null }; o.otherSel = null; return o; }
+
+  var INITIAL = function () {
+    return {
+      screen: 'overview', step: 1, openDish: null, toast: null,
+      dishes: [
+        mkDish({ no: 1, qty: '1½ 碗', kcal: 426, ings: [mkIng('白飯')], active: 0, cook: null, x: 30, y: 62 }),
+        mkDish({ no: 2, qty: '1 隻', kcal: 174, ings: [mkIng('炸雞腿')], active: 0, cook: '炸', x: 70, y: 28 }),
+        mkDish({ no: 5, qty: '1 盤', kcal: 70, ings: [mkIng('高麗菜'), mkIng('培根'), mkIng('黑木耳')], active: 0, cook: '煮', x: 62, y: 76 })
+      ]
+    };
+  };
+  function initApp() { var a = INITIAL(); a.dishes.forEach(autoMatch); return a; }
+  var app = initApp();
+
+  function dishByNo(no) { return app.dishes.filter(function (d) { return d.no === no; })[0]; }
+  function ingShown(g) { return g.match && !g.match.estimate ? g.match.name : g.name; }
+  // Display name: a name the user typed by hand wins; otherwise join the ingredients.
+  function dishName(d) { return d.ings.map(ingShown).join(''); }
+  function matchedCount(d) { return d.ings.filter(function (g) { return g.match; }).length; }
+  function allMatched(d) { return d.ings.length > 0 && matchedCount(d) === d.ings.length; }
+  function ingStatus(g) { return g.match ? (g.match.estimate ? '以「' + g.match.name + '」估算' : '已確認') : g.free ? '自己輸入，沒有熱量資料' : '還沒確認'; }
+  function matchFromFood(food, estimate) {
+    return { name: food.name, estimate: !!estimate, category: food.category, basisLabel: basisLabel(food), unit: food.unit, refWeightG: food.refWeightG };
+  }
+  // The name the system supplied (e.g. from photo recognition) is usually right. If the database has an item with that
+  // exact name, confirm it for the user (they can still change it with 改菜名).
+  // Several items share the name -> pick one for them rather than ask: prefer the
+  // one measured in a household unit (碗, 片, 個) that also converts to grams,
+  // because that is how people think about a portion. None -> they need the search.
+  function autoMatch(d) {
+    d.ings.forEach(function (g, i) {
+      if (g.match || g.free || g.tried) return;
+      g.tried = true;
+      var pick = FoodPicker.pickPreferred(FoodPicker.findExact(FOODS, g.name));
+      if (!pick) return;
+      g.match = matchFromFood(pick, false); g.match.auto = true;
+    });
+  }
+  // Existing panels of the current app, kept as they are (see spec tab).
+  var COOK = ['炒', '炸', '蒸', '煮', '烤', '滷', '煎', '燉', '生食'];
+  var OTHER = {
+    '油': ['少油', '正常', '多油'], // placeholder: the real option list was not in the screenshots
+    '鹽': ['無鹽', '1/4 茶匙', '1/2 茶匙', '3/4 茶匙', '1 茶匙'],
+    '糖': ['無糖', '微糖', '半糖', '少糖', '全糖']
+  };
+  // grams / millilitres move in 50s starting at 100; household units in halves starting at 1
+  function isMass(u) { return u === '克' || u === '毫升'; }
+  function stepOf(u) { return isMass(u) ? 50 : 0.5; }
+  function startOf(u) { return isMass(u) ? 100 : 1; }
+  function fmtQty(q) { var w = Math.floor(q); return (w ? String(w) : '') + (q - w === 0.5 ? '½' : '') || '0'; }
+  function allowedUnits(g) { return unitsFor(g.match) || UNIT_ALL; }
+  function matchFrom(p) {
+    return { name: p.food.name, estimate: p.matchType === 'estimate', category: p.food.category, basisLabel: p.basisLabel, unit: p.food.unit, refWeightG: p.food.refWeightG };
+  }
+  var STEPS = [
+    '點照片上的圓點 <b>5</b>（或下方清單的那一道菜）',
+    '看菜卡：名稱對得上時<b>已自動確認</b>（高麗菜、白飯、培根）；對不上才需要按「改菜名」（黑木耳）。份量不用先改名',
+    '輸入文字搜尋（試試「高麗菜」「黑木耳」「培根」），點選一項後按確認',
+    '回到菜卡：只有那一個食材換成你選的食物，其他不動。「烹調」「其他」維持原樣；份量的單位只剩能換算的'
+  ];
+  function renderSteps() {
+    stepsEl.innerHTML = STEPS.map(function (s, i) {
+      var n = i + 1, cls = n === app.step ? 'on' : n < app.step ? 'done' : '';
+      return '<li class="' + cls + '"><b>' + n + '</b><span>' + s + '</span></li>';
+    }).join('');
+  }
+
+  function overviewHtml() {
+    var pins = app.dishes.map(function (d) {
+      return '<button type="button" class="pin' + (allMatched(d) ? ' is-done' : '') + '" style="left:' + d.x + '%;top:' + d.y + '%" data-dish="' + d.no + '" aria-label="第 ' + d.no + ' 道菜：' + esc(dishName(d)) + '">' + d.no + '</button>';
+    }).join('');
+    var rows = app.dishes.map(function (d) {
+      var mc = matchedCount(d), n = d.ings.length;
+      var sub = allMatched(d) ? (d.ings.some(function (g) { return g.match && g.match.estimate; }) ? '已確認（含估算）' : '已確認') : mc ? mc + ' / ' + n + ' 個食材已確認' : esc(d.qty);
+      var right = mc ? '<span class="dish-kcal pending">待設定份量</span>' : '<span class="dish-kcal">' + d.kcal + ' kcal<small>示意數字</small></span>';
+      return '<li><button type="button" class="dish" data-dish="' + d.no + '"><span class="dish-no' + (allMatched(d) ? ' is-done' : '') + '">' + d.no + '</span>' +
+        '<span><span class="dish-name">' + esc(dishName(d)) + '</span><span class="dish-sub">' + sub + '</span></span>' + right + '</button></li>';
+    }).join('');
+    return '<div class="appbar"><h2>第 1 餐</h2><span class="badge">示意</span></div>' +
+      '<div class="modes" role="group" aria-label="記錄方式"><button type="button" class="mode" aria-pressed="true">點選</button>' +
+      '<button type="button" class="mode" disabled title="本示意不含">語音打字輸入</button><button type="button" class="mode" disabled title="本示意不含">對話</button></div>' +
+      '<div class="photo"><svg viewBox="0 0 100 60" preserveAspectRatio="none" aria-hidden="true"><rect width="100" height="60" fill="#d9c7a3"/><ellipse cx="30" cy="38" rx="20" ry="13" fill="#f4efe6"/><ellipse cx="30" cy="36" rx="13" ry="8" fill="#fbfaf6"/><ellipse cx="72" cy="17" rx="17" ry="10" fill="#f4efe6"/><ellipse cx="72" cy="16" rx="11" ry="6" fill="#c98a4b"/><ellipse cx="64" cy="46" rx="22" ry="12" fill="#f4efe6"/><ellipse cx="64" cy="45" rx="14" ry="7" fill="#7aa35a"/></svg>' + pins + '<span class="photo-note">示意圖，非實際照片</span></div>' +
+      '<ul class="dishlist">' + rows + '</ul>';
+  }
+
+  function ingPanel(d, n) {
+    var g = d.ings[d.active];
+    var units = allowedUnits(g);
+    var sel = g.unit && units.indexOf(g.unit) >= 0 ? g.unit : null;
+    var val = g.qty ? fmtQty(g.qty) + (sel ? ' ' + sel : '') : '未填';
+    // plain "confirmed" needs no line (tab dot + button style already say it); estimates and typed-by-hand names do
+    var stat = g.match && g.match.estimate ? '以「' + esc(g.match.name) + '」估算・' + esc(g.match.category) + '・' + esc(g.match.basisLabel)
+      : g.free ? '自己輸入，沒有熱量資料' : '';
+    return '<div class="statusrow">' + (stat ? '<span class="stat ' + (g.free ? 'no' : 'est') + '">' + stat + '</span>' : '') +
+      '<button type="button" class="btn' + (g.match ? '' : ' btn-primary') + '" data-act="rename">' + (g.match ? '名稱不對？改菜名' : '改菜名') + '</button>' +
+      (n > 1 ? '<button type="button" class="btn" data-act="remove">移除這個食材</button>' : '') + '</div>' +
+      '<p class="panel-title">' + esc(ingShown(g)) + ' 的份量</p>' +
+      '<div class="stepper"><button type="button" class="step" data-qty="dec" aria-label="減少"' + (g.qty ? '' : ' disabled') + '>−</button>' +
+      '<span class="stepval">' + esc(val) + '</span><button type="button" class="step" data-qty="inc" aria-label="增加">＋</button></div>' +
+      '<div class="unitrow center">' + units.map(function (u) {
+        return '<button type="button" class="u' + (u === sel ? ' sel' : '') + '" data-unit="' + esc(u) + '" aria-pressed="' + (u === sel) + '">' + esc(u) + '</button>';
+      }).join('') + '</div>' +
+      '';
+  }
+
+  function dishHtml() {
+    var d = dishByNo(app.openDish), n = d.ings.length, mc = matchedCount(d);
+    var sub = '第 ' + d.no + ' 道菜' + (n > 1 ? '・混合 ' + n + ' 種食材' : '');
+
+    var tabs = d.ings.map(function (g, i) {
+      var on = d.tab === 'ing' && i === d.active;
+      return '<button type="button" class="tab2' + (on ? ' on' : '') + '" data-ing="' + i + '" aria-pressed="' + on + '" aria-label="' + esc(ingShown(g)) + '，' + esc(ingStatus(g)) + '">' +
+        esc(ingShown(g)) + '<i class="mk ' + (g.match ? 'ok' : 'no') + '"></i></button>';
+    }).join('') +
+      '<button type="button" class="tab2' + (d.tab === 'cook' ? ' on' : '') + '" data-tab="cook" aria-pressed="' + (d.tab === 'cook') + '">烹調' + (d.cook ? '：' + esc(d.cook) : '') + '</button>' +
+      '<button type="button" class="tab2' + (d.tab === 'other' ? ' on' : '') + '" data-tab="other" aria-pressed="' + (d.tab === 'other') + '">其他</button>';
+
+    var panel;
+    if (d.tab === 'cook') {
+      panel = '<p class="panel-title">烹調方式</p><div class="unitrow center">' + COOK.map(function (c) {
+        return '<button type="button" class="u' + (c === d.cook ? ' sel' : '') + '" data-cook="' + c + '" aria-pressed="' + (c === d.cook) + '">' + c + '</button>';
+      }).join('') + '</div>';
+    } else if (d.tab === 'other') {
+      var keys = Object.keys(OTHER), cur = d.otherSel;
+      panel = '<div class="otherwrap"><div class="otherkeys">' + keys.map(function (k) {
+        return '<button type="button" class="u' + (k === cur ? ' sel' : '') + '" data-other="' + k + '" aria-pressed="' + (k === cur) + '">' + k + (d.other[k] ? '<small>' + esc(d.other[k]) + '</small>' : '') + '</button>';
+      }).join('') + '</div><div class="otherbody">' + (cur
+        ? '<p class="panel-title">' + cur + '</p><div class="unitrow">' + OTHER[cur].map(function (o) {
+            return '<button type="button" class="u' + (o === d.other[cur] ? ' sel' : '') + '" data-opt="' + esc(o) + '" aria-pressed="' + (o === d.other[cur]) + '">' + esc(o) + '</button>';
+          }).join('') + '</div>' + (cur === '油' ? '<p class="panel-note">（油的選項是示意）</p>' : '')
+        : '<p class="panel-note" style="text-align:center">點左邊的「油、鹽、糖」修改。</p>') + '</div></div>';
+    } else {
+      panel = ingPanel(d, n);
+    }
+
+    return '<button type="button" class="back" data-act="back">‹ 回到第 1 餐</button>' +
+      '<div class="card"><p class="sub">' + sub + '</p><h3>' + esc(dishName(d)) + '</h3>' +
+      '<div class="tabs2" role="group" aria-label="食材與設定">' + tabs + '</div>' +
+      '<div class="tabpanel2">' + panel + '</div>' +
+      '<button type="button" class="linkbtn" data-act="add">＋ 加食材</button></div>';
+  }
+
+  function render() {
+    renderSteps();
+    var picker = phone.querySelector('.pk');
+    var scr = phone.querySelector('.screen');
+    if (!scr) { scr = document.createElement('div'); scr.className = 'screen'; phone.prepend(scr); }
+    var keep = scr.scrollTop;
+    scr.innerHTML = app.screen === 'overview' ? overviewHtml() : dishHtml();
+    scr.scrollTop = keep;
+    var old = phone.querySelector('.toast');
+    if (old) old.remove();
+    if (app.toast) {
+      var t = document.createElement('div');
+      t.className = 'toast'; t.setAttribute('role', 'status'); t.textContent = app.toast;
+      phone.appendChild(t);
+    }
+    if (picker) scr.setAttribute('aria-hidden', 'true'); else scr.removeAttribute('aria-hidden');
+  }
+
+  function flash(msg) {
+    app.toast = msg;
+    render();
+    setTimeout(function () { app.toast = null; var t = phone.querySelector('.toast'); if (t) t.remove(); }, 3400);
+  }
+
+  /* scope: 'ingredient' (rename one ingredient), 'add' (new ingredient) */
+  function openPicker(scope, index) {
+    var d = dishByNo(app.openDish), n = d.ings.length;
+    var cfg;
+    if (scope === 'ingredient') {
+      var g = d.ings[index];
+      cfg = {
+        title: '改菜名',
+        currentName: ingShown(g), suggestions: [g.name],
+        context: { dishNo: d.no, scope: 'ingredient', index: index, ingredient: g.name }
+      };
+    } else if (scope === 'add') {
+      cfg = { title: '加一個食材', currentName: '', suggestions: [], confirmVerb: '加入', context: { dishNo: d.no, scope: 'add' } };
+    }
+    if (scope === 'add') cfg.freeLabel = function (q) { return '直接加入我輸入的「' + q + '」'; };
+    app.step = 3; renderSteps();
+    FoodPicker.open({
+      root: phone, foods: FOODS,
+      title: cfg.title, currentName: cfg.currentName, suggestions: cfg.suggestions, context: cfg.context,
+      confirmVerb: cfg.confirmVerb, dbHint: cfg.dbHint, freeLabel: cfg.freeLabel, freeHint: cfg.freeHint,
+      onCancel: function () { app.step = 2; render(); },
+      onConfirm: function (p) {
+        var dd = dishByNo(p.context.dishNo), sc = p.context.scope, msg;
+        var isDb = p.matchType !== 'free';
+        if (sc === 'ingredient') {
+          var gg = dd.ings[p.context.index];
+          gg.name = p.name; gg.match = isDb ? matchFrom(p) : null; gg.free = !isDb;
+          var okUnits = unitsFor(gg.match), reset = gg.unit && okUnits && okUnits.indexOf(gg.unit) < 0;
+          if (reset) { gg.unit = null; gg.qty = null; }
+          msg = p.matchType === 'estimate' ? '「' + p.name + '」以「' + p.food.name + '」的熱量估算' : !isDb ? '已把「' + p.context.ingredient + '」改成「' + p.name + '」（自己輸入，沒有熱量資料）'
+            : p.name === p.context.ingredient ? '「' + p.name + '」已確認'
+            : '已把「' + p.context.ingredient + '」改成「' + p.name + '」';
+          if (reset) msg += '。單位不同，份量已清除，請重填';
+        } else if (sc === 'add') {
+          dd.ings.push({ name: p.name, match: isDb ? matchFrom(p) : null, free: !isDb });
+          dd.active = dd.ings.length - 1;
+          msg = '已加入「' + p.name + '」';
+        }
+        app.step = 4;
+        payloadEl.textContent = JSON.stringify(p, null, 2);
+        flash(msg);
+      }
+    });
+    phone.querySelector('.screen').setAttribute('aria-hidden', 'true');
+  }
+
+  phone.addEventListener('click', function (e) {
+    var t = e.target.closest('[data-dish],[data-act],[data-ing],[data-qty],[data-unit],[data-tab],[data-cook],[data-other],[data-opt]');
+    if (!t || t.closest('.pk')) return;
+    var d = app.openDish ? dishByNo(app.openDish) : null;
+    if (t.dataset.dish) { app.openDish = Number(t.dataset.dish); app.screen = 'dish'; app.step = 2; app.toast = null; render(); return; }
+    if (t.dataset.act === 'back') { app.screen = 'overview'; app.step = 1; app.toast = null; render(); return; }
+    var cg = d && d.ings[d.active];
+    if (t.dataset.tab) { d.tab = t.dataset.tab; render(); return; }
+    if (t.dataset.ing !== undefined) { d.active = Number(t.dataset.ing); d.tab = 'ing'; render(); return; }
+    if (t.dataset.qty) {
+      if (t.dataset.qty === 'inc') {
+        if (!cg.qty) { if (!cg.unit) cg.unit = cg.match ? allowedUnits(cg)[0] : null; cg.qty = startOf(cg.unit); }
+        else cg.qty += stepOf(cg.unit);
+      } else { cg.qty = cg.qty > stepOf(cg.unit) ? cg.qty - stepOf(cg.unit) : null; }
+      render(); return;
+    }
+    if (t.dataset.unit) { cg.unit = t.dataset.unit; cg.qty = startOf(cg.unit); render(); return; }
+    if (t.dataset.cook) { d.cook = d.cook === t.dataset.cook ? null : t.dataset.cook; render(); return; }
+    if (t.dataset.other) { d.otherSel = t.dataset.other; render(); return; }
+    if (t.dataset.opt) { d.other[d.otherSel] = d.other[d.otherSel] === t.dataset.opt ? null : t.dataset.opt; render(); return; }
+    if (t.dataset.act === 'rename') return openPicker('ingredient', d.active);
+    if (t.dataset.act === 'add') return openPicker('add');
+    if (t.dataset.act === 'remove' && d.ings.length > 1) {
+      var gone = ingShown(d.ings[d.active]);
+      d.ings.splice(d.active, 1);
+      d.active = Math.min(d.active, d.ings.length - 1); d.tab = 'ing';
+      flash('已移除「' + gone + '」');
+    }
+  });
+
+  document.getElementById('resetBtn').addEventListener('click', function () {
+    var p = phone.querySelector('.pk'); if (p) p.remove();
+    app = initApp();
+    payloadEl.textContent = '（還沒有選擇。照左邊的步驟操作一次就會出現。）';
+    render();
+  });
+
+  /* tabs */
+  var tabDemo = document.getElementById('tab-demo'), tabSpec = document.getElementById('tab-spec');
+  function showTab(which) {
+    var demo = which === 'demo';
+    tabDemo.setAttribute('aria-selected', demo); tabSpec.setAttribute('aria-selected', !demo);
+    document.getElementById('view-demo').hidden = !demo;
+    document.getElementById('view-spec').hidden = demo;
+  }
+  tabDemo.addEventListener('click', function () { showTab('demo'); });
+  tabSpec.addEventListener('click', function () { showTab('spec'); });
+
+  if (!FOODS.length) {
+    phone.innerHTML = '<div class="screen"><p style="padding:24px">找不到 foods.compact.js。請先執行 <code>node data/build-picker-data.js</code>。</p></div>';
+  } else {
+    render();
+  }
+})();
+</script>
+</body>
+</html>
