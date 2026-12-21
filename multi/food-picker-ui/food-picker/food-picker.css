@@ -1,0 +1,73 @@
+/* PICTAMEAL food picker — styles for the "改菜名" search sheet.
+ *
+ * Every class starts with `pk` and every rule is scoped under `.pk`, so it does
+ * not collide with the host app's CSS (e.g. a host `.btn` or `.row`).
+ * To match the host's colours, override the --pk-* variables, for example:
+ *     .pk { --pk-purple: var(--purple); --pk-line: var(--border); }
+ * The sheet is `position:absolute; inset:0`, so its container (`root`) must be
+ * `position:relative` and as large as the screen you want it to cover.
+ */
+.pk{
+  --pk-bg:#f6f4fb; --pk-surface:#fff; --pk-ink:#221c35; --pk-ink-soft:#6b6480;
+  --pk-purple:#6d4fe0; --pk-purple-deep:#4e2fc9; --pk-purple-soft:#eeeaff;
+  --pk-line:#e4e0f0; --pk-mark:#ffc857;
+  /* sizing standard (elderly-friendly): every tap target >= 48px, text >= 16px */
+  --pk-tap:48px; --pk-text-sm:16px; --pk-text-base:17px; --pk-text-md:18px; --pk-text-lg:20px;
+  --pk-font:system-ui,-apple-system,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;
+
+  position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;
+  background:var(--pk-bg);color:var(--pk-ink);
+  font-family:var(--pk-font);font-size:var(--pk-text-base);line-height:1.5;
+  transform:translateY(0);transition:transform .22s ease;
+}
+.pk,.pk *{box-sizing:border-box}
+.pk[hidden]{display:none}
+.pk.is-enter{transform:translateY(100%)}
+@media(prefers-reduced-motion:reduce){.pk{transition:none}}
+.pk button,.pk input{font:inherit;color:inherit}
+.pk button{cursor:pointer}
+.pk :focus-visible{outline:3px solid var(--pk-purple);outline-offset:2px}
+.pk mark{background:var(--pk-mark);color:var(--pk-ink);border-radius:3px;padding:0 1px}
+
+.pk-top{display:flex;align-items:center;gap:8px;padding:10px 12px 4px}
+.pk-top h2{margin:0;font-size:22px}
+.pk-icon-btn{width:var(--pk-tap);height:var(--pk-tap);border-radius:12px;border:0;background:none;display:grid;place-items:center;padding:0;color:var(--pk-ink)}
+.pk-current{padding:0 16px 8px;color:var(--pk-ink-soft);font-size:var(--pk-text-sm)}
+.pk-current b{color:var(--pk-ink)}
+
+.pk-search{position:relative;margin:0 16px}
+.pk-search svg.pk-mag{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--pk-ink-soft);pointer-events:none}
+.pk-search input{width:100%;height:56px;border:2px solid var(--pk-purple);border-radius:14px;background:var(--pk-surface);padding:0 52px 0 46px;font-size:var(--pk-text-lg)}
+.pk-search input::-webkit-search-cancel-button{display:none}
+.pk-clear{position:absolute;right:4px;top:4px;width:48px;height:48px;border:0;background:none;border-radius:50%;display:grid;place-items:center;padding:0;color:var(--pk-ink-soft)}
+
+.pk-body{flex:1;overflow-y:auto;padding:12px 16px 16px}
+.pk-note{margin:0 0 10px;font-size:var(--pk-text-sm);color:var(--pk-ink-soft)}
+.pk-note b{color:var(--pk-ink)}
+.pk-chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.pk-chip{border:2px solid var(--pk-purple);background:var(--pk-purple-soft);color:var(--pk-purple-deep);border-radius:99px;min-height:var(--pk-tap);padding:6px 18px;font-weight:700;font-size:var(--pk-text-md)}
+.pk-biglink{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:56px;border:2px solid var(--pk-line);background:var(--pk-surface);border-radius:14px;padding:8px 16px;font-size:var(--pk-text-md);font-weight:700;text-align:left}
+.pk-biglink span{color:var(--pk-ink-soft);font-weight:500;font-size:var(--pk-text-sm);display:block}
+
+.pk-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.pk-row{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;width:100%;text-align:left;min-height:64px;border:2px solid var(--pk-line);background:var(--pk-surface);border-radius:14px;padding:10px 14px}
+.pk-row-name{display:block;font-size:var(--pk-text-lg);font-weight:700;line-height:1.3}
+.pk-row-meta{display:block;font-size:var(--pk-text-sm);color:var(--pk-ink-soft);margin-top:2px}
+.pk-row-check{width:30px;height:30px;border-radius:50%;border:2px solid var(--pk-line);display:grid;place-items:center;color:transparent}
+.pk-row.is-sel{border-color:var(--pk-purple);background:var(--pk-purple-soft)}
+.pk-row.is-sel .pk-row-check{background:var(--pk-purple);border-color:var(--pk-purple);color:#fff}
+.pk-row.is-free{border-style:dashed}
+.pk-free-wrap{margin-top:14px}
+
+.pk-crumbs{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:10px;font-size:var(--pk-text-sm)}
+.pk-crumb{border:0;background:none;color:var(--pk-purple-deep);font-weight:700;min-height:40px;padding:0 6px;text-decoration:underline;font-size:var(--pk-text-sm)}
+.pk-crumb[aria-current="true"]{color:var(--pk-ink);text-decoration:none}
+.pk-count{color:var(--pk-ink-soft);font-weight:500;font-size:var(--pk-text-sm)}
+.pk-empty{background:var(--pk-surface);border:2px dashed var(--pk-line);border-radius:14px;padding:16px;text-align:center;font-size:var(--pk-text-base)}
+
+.pk-bar{border-top:2px solid var(--pk-line);background:var(--pk-surface);padding:10px 16px calc(10px + env(safe-area-inset-bottom));display:grid;gap:6px}
+.pk-btn{min-height:var(--pk-tap);border-radius:12px;border:2px solid var(--pk-purple);background:var(--pk-surface);color:var(--pk-purple-deep);font-weight:700;font-size:var(--pk-text-md);padding:8px 12px}
+.pk-btn-primary{background:var(--pk-purple);color:#fff}
+.pk-btn[disabled]{border-color:var(--pk-line);background:#f1eff7;color:var(--pk-ink-soft);cursor:not-allowed}
+.pk-bar .pk-btn{width:100%;min-height:56px;font-size:var(--pk-text-md)}
+.pk-hint{margin:0;text-align:center;font-size:var(--pk-text-sm);color:var(--pk-ink-soft)}

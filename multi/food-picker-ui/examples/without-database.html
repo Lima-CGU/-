@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>範例 B：沒有資料庫</title>
+<link rel="stylesheet" href="../food-picker/food-picker.css">
+<style>
+  body{margin:0;font-family:system-ui,"Noto Sans TC","Microsoft JhengHei",sans-serif}
+  #screen{position:relative;max-width:420px;height:100vh;margin:0 auto;padding:16px;overflow:hidden}
+  button{font:inherit;min-height:48px;padding:6px 16px;border-radius:12px;border:2px solid #6d4fe0;background:#fff;color:#4e2fc9;font-weight:700}
+  pre{background:#1d1830;color:#e9e4ff;padding:12px;border-radius:10px;overflow:auto;font-size:13px}
+</style>
+</head>
+<body>
+<div id="screen">
+  <h2>範例 B：沒有資料庫</h2>
+  <p>目前的食材名稱：<b id="name">黑木耳</b></p>
+  <button id="rename" type="button">改菜名</button>
+  <p>按下「確認」後，程式拿到的資料：</p>
+  <pre id="out">（還沒有選擇）</pre>
+</div>
+
+<!-- 不載入 data/foods.compact.js，也不傳 foods。只需要元件本身。 -->
+<script src="../food-picker/food-picker.js"></script>
+<script>
+  document.getElementById('rename').addEventListener('click', function () {
+    var current = document.getElementById('name').textContent;
+    FoodPicker.open({
+      root: document.getElementById('screen'),
+      // 沒有 foods：只能打字改名字，沒有搜尋、沒有分類。onConfirm 的 matchType 一定是 "free"
+      title: '改菜名',
+      currentName: current,
+      suggestions: [current],
+      context: { ingredientIndex: 2 },
+      onConfirm: function (p) {
+        document.getElementById('name').textContent = p.name;
+        document.getElementById('out').textContent = JSON.stringify(p, null, 2);
+      }
+    });
+  });
+</script>
+</body>
+</html>
