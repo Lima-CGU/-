@@ -42,7 +42,7 @@ function modelReply(msg){
 }
 
 // 相似食材 (g): the real multi-similar.js with a mocked AI, by the typed name
-const similar = require('../backend/multi-similar').create({ search: multiFoods.search, timeoutMs: 2500, maxRunning: 99,      // (the hanging answers of all scenarios share this one)
+const makeSimilar = () => require('../backend/multi-similar').create({ search: multiFoods.search, timeoutMs: 2500,
   askText: async () => ({ terms: ['庚辛', '戊湯'] }),
   askPhoto: async (img, p) => (/午未糕/.test(p) ? { id: 'f4' } : /申酉餅/.test(p) ? { id: null } : /戌亥羹/.test(p) ? { id: 'f1' } : new Promise(() => {})) });
 
@@ -51,7 +51,7 @@ async function open(browser, name, { height = 844, aid, kcalDelay = 0, extra } =
   const page = await ctx.newPage();
   page.setDefaultTimeout(10000);
   const errors = [], uploads = [], chat = [], similarBodies = [];
-  const state = { kcalDelay };
+  const state = { kcalDelay }, similar = makeSimilar();      // own cache: the same lookup of a parallel scenario must not answer this one
   page.on('pageerror', e => errors.push(`${name} pageerror: ${e.message}`));
   page.on('console', m => { if (m.type() === 'error' && !(extra && extra.allow && extra.allow.test(m.text()))) errors.push(`${name} console: ${m.text()}`); });
   // a fake Web Speech: window.__say(text) ends the listening
