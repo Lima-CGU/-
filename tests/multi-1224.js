@@ -347,12 +347,42 @@ const SCENARIOS = {
     await t.finish(); const r = await t.save();
     assert.strictEqual(r.dishes[6].kcal, 120); assert.strictEqual(r.dishes[6].ingredients[0].matchType, null); assert.strictEqual(r.dishes[7].kcal, null);
     return t;
+  },
+  /* h: the back office shows a new record and an old one */
+  async admin(b, height){
+    const ctx = await b.newContext({ viewport: { width: 1280, height: 900 } });
+    const page = await ctx.newPage(); page.setDefaultTimeout(10000);
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+    const ing = (name, more) => ({ name, amount: 1, unit: '份', matchType: 'free', matchVia: 'free', ...more });
+    const recs = [
+      { id: 'mm-new00001', pid: 'P1', study: 'multi', mealKind: 'A', times: { savedAt: '2026-12-24T01:00:00Z' }, appVersion: 'multi-v4-1224', draft: [],
+        dishes: [{ no: 8, name: '戊湯', displayPosition: 1, leftover: 'half', leftoverText: '吃了一半', ingredients: [ing('戊湯', { similar: { status: 'none' } }), ing('己糕', { similar: { status: 'ok', foodId: 'f4', foodName: '庚大辛糕' } })] }],
+        deletedDishes: [{ no: 7, name: '壬糕', ingredients: [ing('壬糕')], deletedAt: '2026-12-24T01:00:00Z', deletedAid: 1, deletedVia: 'tap' }],
+        corrections: [{ seq: 1, at: '2026-12-24T01:00:00Z', field: 'dish-remove', dishNo: 7, dishName: '壬糕', from: '壬糕', to: '', aid: 1, via: 'tap', infoType: '隱藏食物', biasType: '食材' }] },
+      { id: 'mm-old00001', pid: 'P0', mealKind: 'A', times: {}, dishes: [{ no: 1, name: '丙', leftover: 'lots', leftoverText: '剩很多', ingredients: ['丙'] }, { no: 2, name: '丁' }], corrections: [{ seq: 1, field: 'leftover', from: '', to: '剩很多' }] },
+      { id: 'mm-old00002', pid: 'P0', times: {} }];
+    await page.route('https://xianghu-backend.onrender.com/**', route => {
+      const u = new URL(route.request().url());
+      const json = x => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }, body: JSON.stringify(x) });
+      const id = u.pathname.match(/multi\/records\/(.+)$/);
+      return json(id ? { record: recs.find(r => r.id === id[1]) } : /multi\/records$/.test(u.pathname) ? { records: recs.map(records.summarize) } : { ok: true });
+    });
+    await page.goto(`${BASE}/admin-multi.html`);
+    await page.fill('#tokenInput', 'fake'); await page.press('#tokenInput', 'Enter');
+    await page.waitForSelector('.mm-row');
+    const open1 = async i => { await page.locator('.mm-row').nth(i).click(); await page.waitForFunction(() => /修正紀錄表/.test(document.querySelector('#detail').textContent)); await page.waitForTimeout(150); return page.textContent('#detail'); };
+    const a = await open1(0);
+    assert.match(a, /刪除菜/); assert.match(a, /受試者刪除的菜/); assert.match(a, /壬糕/); assert.match(a, /沒有相似食材（資料庫可能要補這個食材）/); assert.match(a, /相似食材 庚大辛糕/); assert.match(a, /吃了一半/);
+    const o = await open1(1); assert.match(o, /剩很多/); assert.ok(!/undefined|受試者刪除的菜/.test(o));
+    const o2 = await open1(2); assert.ok(!/undefined/.test(o2));
+    return { errors, ctx };
   }
 };
 
 (async () => {
   const browser = await chromium.launch();
-  const jobs = Object.entries(SCENARIOS).flatMap(([name, fn]) => [844, 700].map(height => ({ name: `${name} ${height}`, fn, height })));
+  const jobs = Object.entries(SCENARIOS).flatMap(([name, fn]) => (name === 'admin' ? [844] : [844, 700]).map(height => ({ name: `${name} ${height}`, fn, height })));
   const failed = [];
   const next = async () => {
     for (let j = jobs.shift(); j; j = jobs.shift()){

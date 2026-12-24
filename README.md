@@ -689,10 +689,20 @@ python3 -m http.server 8000
 - **固定順序**：練習餐（meal3）→ 第 1 餐 Meal A（meal1）→ 第 2 餐 Meal B（meal2）→「已完成，謝謝您」。重新整理會從同一餐重來；3 餐都完成後重新整理停在結束畫面（換 `?pid=` 才會開新的一輪）。
 - **固定 AI 草稿**：`multi/multi-config.json`（`draftVersion`、每餐 `dishes`：name、foodType、x／y 標記位置（照片寬高 %）、amount、unit、cooking、ingredients ≤ 3；`nameChoices`＝Aid 1「改菜名」清單，一個陣列：3 餐出現的菜＋相近菜色約 46 項，不標哪個是正解，研究人員可直接增刪；不用老師的 1000 筆資料）。飲料（foodType beverage）可設 `sweetness`（無糖／微糖／半糖／全糖），Aid 1 標籤卡用「甜度」取代「烹調」，Aid 2/3 只有使用者說出甜度才改；修正紀錄 field `sweetness`、CSV(a) `draftSweetness`／`finalSweetness`。總覽、D 清單、Aid 1 標籤卡都顯示 kcal。背景問卷與 SUS 不在 app 內（紙本／Google 表單）。所有人看到同一份；不呼叫 `/api/detect`。研究人員改草稿時請一併改 `draftVersion`。**標準答案不要放進這個檔案**（公開 repo）；私有版本放 `multi-private/multi-config.json`，用 `&photoset=private` 讀。
 - **流程**：照片 → AI 紀錄總覽 →「下一步」→ D（照片＋菜色）→「修改」→ 選 Aid（之後上方可隨時切換）→「回到總覽」→「完成」→ 下一餐。情境卡是紙本，APP 不顯示。
-- **Aid 1 點選**：點照片上的數字選菜（補充的菜在照片下方的按鈕）→ 菜名排（改菜名＝清單、改份量、剩多少：全吃完／剩一些／剩一半／剩很多）→ 標籤：食材 → 烹調 → 其他（左邊出現油、鹽、糖）。−／＋ 一格 0.5（克一格 10）、單位格依食物類型；食材與油鹽糖可「清除」。不能新增食物或食材。
+- **Aid 1 點選**：點照片上的數字選菜（補充的菜在照片下方的按鈕）→ 菜名排（改菜名＝清單、改份量、這道菜吃了多少？：全部吃完／吃了大部分／吃了一半／只吃一點）→ 標籤：食材 → 烹調 → 其他（左邊出現油、鹽、糖）。−／＋ 一格 0.5（克一格 10）、單位格依食物類型；食材與油鹽糖可「清除」。不能新增食物或食材。
 - **Aid 2 語音打字輸入**：AI 不追問，直接填入，回覆「已填入：…」。**Aid 3 對話**：AI 可追問（每餐最多 2 題），提出的修改要受試者按「確認更新」才寫入。兩者都有 🎤、打字、AI 的 3 個選項按鈕。
 - **AI 規則**（`POST /api/multi/chat`，伺服器端強制）：使用者沒說的數字一律不填（「很鹹」→ 鹽「偏鹹」）；回覆／追問／選項不能出現紀錄與使用者話裡都沒有的食物（不提示答案）；新食物、新食材、新菜名必須來自使用者的話；「裡面包／夾」→ 那道菜的食材，「下面／旁邊」→ 新的一道菜；組合菜比例用 `composite-dishes.js`（使用者說 2:1:1 才算）。後端還沒部署這支 API 時，頁面自動改用舊的 `/api/chat`，同樣套用「不填沒說的數字、只收使用者說的食物」。
-- **剩多少的熱量**：全吃完 ×1、剩一些 ×0.75、剩一半 ×0.5、剩很多 ×0.25（暫定）。
+- **吃了多少的熱量**：全部吃完 `none` ×1、吃了大部分 `some` ×0.75、吃了一半 `half` ×0.5、只吃一點 `lots` ×0.25（暫定）。12/24 只改文字（原本是 全吃完／剩一些／剩一半／剩很多），代碼和比例不變；分析請用 CSV 的 `leftoverCode`。
+
+### 12/24 修正（前測後）
+
+- **輸入列**：輸入框＋「送出」（紫色），下一列「🎤 按這裡說話」（錄音中「正在聽…」紅色），「完成修改」（綠色）用線隔開。輸入框還有字就按「完成修改」→「還有一句沒送出」：送出這句／直接完成。事件 `unsent_prompt_shown {length}`、`unsent_prompt_choice {choice: send|finish, length}`，不記內容。
+- **新菜的位置**：接在送出那句話（點選：打開搜尋畫面）當時選中的菜下面，沒選中排最後。`no` 不重排，`dishes[]` 仍照 `no`，`displayPosition` 是畫面上的位置。新增後捲到新菜、亮 2 秒、提示「已新增 ⑦ 菜名」。
+- **刪除整道菜**：只限受試者自己新增的（`origin: 'user'`）。語音／對話要使用者真的說了要刪那道菜，後端 `multi-chat.js` `deleteTargets()` 驗證；AI 辨識的菜不能刪。修正紀錄 `dish-remove`（原本的 `dish-add` 保留）、事件 `dish_removed`（另有 `dish_remove_asked`／`dish_remove_cancelled`），刪掉的菜存在 `deletedDishes[]`（含 `deletedAt`、`deletedAid`、`deletedVia`）。刪掉的編號不再使用。
+- **吃了多少的說法**：`backend/multi-leftover.js`（前後端同一份）聽得懂新舊說法，以使用者的話為準，不看 AI 填的值；「剩一點」= some、「只吃一點」= lots、「沒有全部吃完」= 沒說吃了多少（不填）。
+- **食物搜尋**：2 個字以上時，順序相同但不相連也找得到，排在相連的後面，短的優先。
+- **相似食材**（`backend/multi-similar.js`，`POST /api/multi/similar`）：使用者自己輸入（`matchType: 'free'`）或說出、但找不到資料的食材，AI 先提搜尋詞，再從資料庫候選中選一個最相似的（只能選候選的 id，也可以說沒有）；熱量由 `/api/multi/kcal` 用資料庫數字算。畫面只顯示熱量和「AI 估算」。伺服器逾時 20 秒、同樣輸入有快取、每個 IP 每分鐘 40 次、候選計入 foods 查詢配額。存在食材的 `similar {status, foodId, foodName, reason, latencyMs}`，`kcalSource` 為 `similar-estimate`。`status`：ok／none（沒有合適的，資料庫可能要補）／failed／pending（按「完成」時還沒查完）。混合菜只改整道菜名、AI 草稿原本的食材不查。
+- **CSV (a) 最後新增**：`displayPosition, leftoverCode, ingredientSimilarIds, ingredientSimilarNames, ingredientSimilarStatus`。刪掉的菜不在 CSV (a)，在 CSV (b) 看得到新增和刪除。
 
 ### 紀錄（Firestore `multi_meals`，每位受試者每餐一筆）
 
@@ -731,4 +741,8 @@ node tests/regression-abc.js --compare tests/regression-abc.baseline.json after.
 node tests/multi-e2e.js http://localhost:5600
 ```
 
-前兩行證明三組的 userActionCount 與事件序列沒有改變（⚠️ 12/20：此腳本在目前 main 上就跑不完，A 組第 4 頁流程已改，需另外更新）；最後一行走完多模態版 3 餐（mock 後端）、後台與兩種 CSV，並更新 `docs/multi-screenshots/`。AI 規則：`node backend/scripts/test-multi-chat-1220.js`。
+```bash
+node tests/multi-1224.js http://localhost:5600
+```
+
+前兩行證明三組的 userActionCount 與事件序列沒有改變（12/24：腳本已跟上目前「先問情境題」的流程，baseline 在 main 上重新產生）；`multi-e2e.js` 走完多模態版 3 餐（mock 後端）與兩種 CSV；`multi-1224.js` 測 12/24 的修正（390×844、390×700）與後台。截圖存到 `docs/multi-screenshots-1224/`。後端規則：`backend/scripts/test-multi-*.js`。

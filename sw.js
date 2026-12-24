@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pictameal-shell-v59';
+const CACHE_NAME = 'pictameal-shell-v60';
 const APP_SHELL = [
   './',
   './index.html',
@@ -70,7 +70,7 @@ self.addEventListener('activate', event => {
 // Images and icons stay cache-first.
 const NETWORK_FIRST = ['index.html', 'script.js', 'style.css', 'calorie.js', 'sync.js', 'manifest.json', 'sw.js', 'backend/field-defaults.js', 'backend/composite-dishes.js', 'voice-match.js',
   // 多模態版 (multi.html) — not in APP_SHELL, but never served stale
-  'multi.html', 'multi.js', 'multi.css', 'multi/multi-config.json'];
+  'multi.html', 'multi.js', 'multi.css', 'multi/multi-config.json', 'backend/multi-leftover.js'];
 function isNetworkFirst(request, url){
   if (request.mode === 'navigate') return true;
   const scope = new URL(self.registration.scope).pathname;

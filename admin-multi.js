@@ -9,12 +9,15 @@
   // (12/21 階段 4) 每個食材對到的食物資料庫品項
   const MATCH_LABEL = { db: '資料庫', estimate: '估算', free: '自己輸入' };
   const MATCH_VIA = { auto: '自動', search: '搜尋', near: '相似', browse: '分類', free: '自己輸入' };
+  // (12/24) 自己輸入、資料庫沒有的食材：用哪個相似食材算熱量。none = 資料庫可能要補這個食材
+  const SIMILAR_LABEL = { ok: '相似食材', none: '沒有相似食材（資料庫可能要補這個食材）', failed: '相似食材查詢失敗', pending: '存檔時相似食材還沒查完' };
+  const similarHtml = i => (i.similar && i.similar.status ? `，<b>${esc(SIMILAR_LABEL[i.similar.status] || i.similar.status)}</b>${i.similar.foodName ? ` ${esc(i.similar.foodName)}` : ''}` : '');
   function matchHtml(d){
     const ings = (d.ingredients || []).filter(i => i && typeof i === 'object' && ('matchType' in i || 'foodId' in i));
     if (!ings.length) return '';
     return '<br><small>' + ings.map(i => esc(i.name) + '：' + (i.matchType
       ? `${esc(MATCH_LABEL[i.matchType] || i.matchType)}（${esc(MATCH_VIA[i.matchVia] || i.matchVia || '')}${i.matchQuery && i.matchVia !== 'auto' ? `「${esc(i.matchQuery)}」` : ''}）${i.foodName ? ' ' + esc(i.foodName) : ''}`
-      : 'AI 推估')).join('；') + '</small>';
+      : 'AI 推估') + similarHtml(i)).join('；') + '</small>';
   }
   const num = v => (typeof v === 'number' && Number.isFinite(v) ? String(v) : '—');
   const getToken = () => { try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e){ return ''; } };
@@ -79,8 +82,8 @@
   }
 
   /* one meal: 修正紀錄表 (every row from the same record as the list row) */
-  const FIELD_LABEL = { name: '菜名', amount: '份量', cooking: '烹調', leftover: '剩多少', oil: '油', salt: '鹽', sugar: '糖', plate: '盤子大小',
-    ratio: '比例', sweetness: '甜度', 'dish-add': '新增菜', 'ingredient-add': '新增食材', note: '備註', unit: '單位', taste: '口味', add: '新增' };
+  const FIELD_LABEL = { name: '菜名', amount: '份量', cooking: '烹調', leftover: '吃了多少', oil: '油', salt: '鹽', sugar: '糖', plate: '盤子大小',
+    ratio: '比例', sweetness: '甜度', 'dish-add': '新增菜', 'dish-remove': '刪除菜', 'ingredient-add': '新增食材', note: '備註', unit: '單位', taste: '口味', add: '新增' };
   const fieldLabel = f => FIELD_LABEL[f] || (String(f).startsWith('ingredient:') ? `食材份量：${String(f).slice(11)}` : f);
   const VIA = { tap: '點選', voice: '語音', typed: '打字', suggestion: '選項按鈕', button: '按鈕', typing: '打字', list: '從清單點選' };
   Object.assign(FIELD_LABEL, { 'ingredient-replace': '替換食材', 'ingredient-remove': '拿掉食材', 'ingredient-rename': '改食材' });
@@ -114,7 +117,7 @@
           <td>${esc(c.infoType || '')}</td><td>${esc(c.biasType || '')}</td></tr>`).join('') || '<tr><td colspan="10">沒有修正</td></tr>'}
         </tbody></table></div>
         <h3>每道菜：草稿 → 最終</h3>
-        <div class="mm-scroll"><table class="mm-table"><thead><tr><th>#</th><th>菜名</th><th>食材</th><th>份量</th><th>烹調／甜度</th><th>剩多少</th><th>油／鹽／糖</th><th>用過的 Aid</th><th>第一次 → 最後一次修正</th><th>停留(秒)</th><th>逾時</th></tr></thead><tbody>
+        <div class="mm-scroll"><table class="mm-table"><thead><tr><th>#</th><th>菜名</th><th>食材</th><th>份量</th><th>烹調／甜度</th><th>吃了多少</th><th>油／鹽／糖</th><th>用過的 Aid</th><th>第一次 → 最後一次修正</th><th>停留(秒)</th><th>逾時</th></tr></thead><tbody>
         ${(r.dishes || []).map(d => { const dr = d.draft || {}; const span = secs(d.firstEditAt, d.lastEditAt); const over = (d.dwellSec || 0) > 300 || (span || 0) > 300;
           const diff = (a, b) => (a != null && a !== '' && String(a) !== String(b) ? `<small>${esc(a)} →</small> ` : '') + esc(b == null || b === '' ? '—' : b);
           const ex = ['oil', 'salt', 'sugar'].map(k => d[k] && d[k].text ? d[k].text : '').map(x => x || '—').join('／');
@@ -123,6 +126,11 @@
             <td>${d.category === 'beverage' ? diff(dr.sweetness, d.sweetness) : diff(dr.cooking, d.cooking)}</td><td>${esc(d.leftoverText || '—')}</td><td>${esc(ex)}</td><td>${esc(aidsText(d.aidsUsed))}</td>
             <td>${d.firstEditAt ? `${clock(d.firstEditAt)} → ${clock(d.lastEditAt)}` : '—'}</td><td>${num(d.dwellSec)}</td><td>${over ? '<span class="mm-tag t-over">#9 逾時</span>' : ''}</td></tr>`; }).join('')}
         </tbody></table></div>
+        ${Array.isArray(r.deletedDishes) && r.deletedDishes.length ? `<h3>受試者刪除的菜（自己新增後又刪除，不算進最終菜色和熱量）</h3>
+        <div class="mm-scroll"><table class="mm-table"><thead><tr><th>#</th><th>菜名</th><th>食材</th><th>份量</th><th>刪除時間</th><th>Aid</th><th>方式</th></tr></thead><tbody>
+        ${r.deletedDishes.map(d => `<tr><td>${num(d.no)}</td><td>${esc(d.name)}</td><td>${esc((d.ingredients || []).map(i => i.name || i).join('、'))}${matchHtml(d)}</td><td>${esc(d.amountText || '—')}</td>
+          <td>${clock(d.deletedAt)}</td><td>${esc(AID[d.deletedAid] || '')}</td><td>${esc(VIA[d.deletedVia] || d.deletedVia || '')}</td></tr>`).join('')}
+        </tbody></table></div>` : ''}
         <h3>Aid 選擇與切換</h3>
         <div class="mm-scroll"><table class="mm-table"><thead><tr><th>時間</th><th>開始後(秒)</th><th>從</th><th>到</th></tr></thead><tbody>
         ${(r.aidSwitches || []).map(a => `<tr><td>${clock(a.at)}</td><td>${num(a.t)}</td><td>${esc(AID[a.from] || '（第一次選）')}</td><td>${esc(AID[a.to] || '')}</td></tr>`).join('') || '<tr><td colspan="4">沒有進入修改</td></tr>'}

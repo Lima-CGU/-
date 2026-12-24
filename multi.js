@@ -20,7 +20,7 @@
   const CAT = window.PictaMultiCategories;
   const COMP = window.PictaComposite;
   const $ = id => document.getElementById(id);
-  const APP_VERSION = 'multi-v3-1221';
+  const APP_VERSION = 'multi-v4-1224';
 
   /* ---------- settings 【待研究助理確認】 ---------- */
   const STEP = 0.5;

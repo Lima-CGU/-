@@ -497,8 +497,9 @@ const PER_UNIT = { 鯖魚: 200, 豆干: 150, 甜椒: 30 };   // made-up numbers 
   // CSVs: new columns at the end
   const rec = require('../backend/multi-records');
   const dishCsv = rec.toDishCsv(uploads).split('\r\n');
-  assert.ok(dishCsv[0].endsWith('addedAid,addedVia,editDoneCount,mealDoneAt,ingredientFoodIds,ingredientFoodNames,ingredientMatchTypes,ingredientMatchVia,ingredientKcalSource,ingredientKcalAmounts'));
-  assert.ok(dishCsv.some(l => /,240克$/.test(l)), '1 杯 → 240克 in the CSV');
+  const NEW_1224 = ',displayPosition,leftoverCode,ingredientSimilarIds,ingredientSimilarNames,ingredientSimilarStatus';
+  assert.ok(dishCsv[0].endsWith('addedAid,addedVia,editDoneCount,mealDoneAt,ingredientFoodIds,ingredientFoodNames,ingredientMatchTypes,ingredientMatchVia,ingredientKcalSource,ingredientKcalAmounts' + NEW_1224), '12/24 columns after the old ones');
+  assert.ok(dishCsv.some(l => /,240克,1,,,,$/.test(l)), '1 杯 → 240克 in the CSV');
   const corrCsv = rec.toCorrectionsCsv(uploads);
   assert.ok(corrCsv.split('\r\n')[0].endsWith('addedAid,addedVia,ingredientFrom,ingredient,matchType,matchVia,matchQuery,foodId,renameScope'));
   assert.ok(/,菇菇炒甜椒,[^\r\n]*,dish$/m.test(corrCsv) || corrCsv.split('\r\n').some(l => l.includes('菇菇炒甜椒') && l.endsWith(',dish')), 'whole-dish rename = dish');
