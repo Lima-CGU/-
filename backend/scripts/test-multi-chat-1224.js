@@ -11,12 +11,12 @@ assert.deepStrictEqual(L.LEFTOVER, [
   { key: 'none', label: '全部吃完', eaten: 1 }, { key: 'some', label: '吃了大部分', eaten: 0.75 },
   { key: 'half', label: '吃了一半', eaten: 0.5 }, { key: 'lots', label: '只吃一點', eaten: 0.25 }]);
 const SAID = {
-  some: ['剩一些', '剩一點', '剩一點點', '湯剩下一點', '只剩一點', '吃了大部分', '大部分吃完了', '大部分都吃了', '剩幾口', '剩一點點沒吃完', '沒有全部吃完，剩一點', '只有一點沒吃', '還剩一些沒吃', '吃剩一點', '吃了一大半', '全部吃完只剩一點'],
-  half: ['剩一半', '吃了一半', '吃一半', '只吃一半', '喝了一半', '吃完一半', '吃掉了一半', '剩下大約一半', '一半沒吃', '湯只喝一半'],
+  some: ['剩一些', '剩一點', '剩一點點', '湯剩下一點', '只剩一點', '吃了大部分', '大部分吃完了', '大部分都吃了', '剩幾口', '剩一點點沒吃完', '沒有全部吃完，剩一點', '只有一點沒吃', '還剩一些沒吃', '吃剩一點', '吃了一大半', '全部吃完只剩一點', '最後剩一點'],
+  half: ['剩一半', '吃了一半', '吃一半', '只吃一半', '喝了一半', '吃完一半', '吃掉了一半', '剩下大約一半', '一半沒吃', '湯只喝一半', '剛好吃一半'],
   lots: ['剩很多', '只吃一點', '只吃一點點', '只吃幾口', '只吃了幾口', '吃了一點點', '才吃一口', '剩下很多', '大部分沒吃', '沒吃多少', '只喝一點', '剩一大半'],
-  none: ['全吃完', '全部吃完', '吃完了', '都吃完', '吃光光', '都吃了', '全部都吃完了', '沒有剩，全部吃完', '喝光了', '沒剩'],
+  none: ['全吃完', '全部吃完', '吃完了', '都吃完', '吃光光', '都吃了', '全部都吃完了', '沒有剩，全部吃完', '喝光了', '沒剩', '不是剩很多，我全部吃完了', '沒有只吃一點，全部吃光', '不是吃了一半是全部吃完', '本來剩一點後來全部吃完了', '我先吃了一半再全部吃完'],
   'not-all': ['沒有全部吃完', '沒吃完', '沒有吃完', '不是全部吃完', '沒全吃完', '吃不完', '沒有都吃完', '我沒有把湯喝完'],
-  null: ['沒有了', '好了', '完成', '多吃一點', '是炒的', '沒剩很多', '甲剩一點乙只吃一點', '吃了半碗', '吃兩碗', '比較鹹', '剩下30克']
+  null: ['沒有了', '好了', '完成', '多吃一點', '是炒的', '沒剩很多', '甲剩一點乙只吃一點', '吃了半碗', '吃兩碗', '比較鹹', '剩下30克', '快吃完了', '幾乎吃完', '差點吃完', '不想吃完', '這個很好吃很多料', '好吃一點', '吃了一點鹽', '不是剩很多']
 };
 for (const [want, list] of Object.entries(SAID)) for (const t of list) assert.strictEqual(String(L.parse(t)), want, t);
 assert.strictEqual(L.modernize('第 2 道剩一些。'), '第 2 道吃了大部分。');
@@ -40,6 +40,10 @@ const del = no => ({ reply: '好的，已刪除。', ops: [{ op: 'removeDish', n
   r = await run(3, '甲乙飯吃了大部分', left(1, 'none')); assert.strictEqual(r.ops[0].leftover, 'some');
   r = await run(2, '甲乙飯剩一點丙丁湯只喝一點', { reply: '好', ops: [{ op: 'leftover', no: 1, leftover: 'lots' }, { op: 'leftover', no: 2, leftover: 'some' }] });
   assert.deepStrictEqual(r.ops.map(o => [o.no, o.leftover]), [[1, 'some'], [2, 'lots']], 'one sentence, two dishes, no commas');
+  for (const [m, a, b] of [['吃了一半的戊湯跟全部吃完的己糕', 'half', 'none'], ['戊湯吃了一半，己糕全部吃完', 'half', 'none'], ['全部吃完的戊湯和只吃一點的己糕', 'none', 'lots']]){
+    r = await run(2, m, { reply: '好', ops: [{ op: 'leftover', no: 7, leftover: a }, { op: 'leftover', no: 8, leftover: b }] });
+    assert.deepStrictEqual(r.ops.map(o => o.leftover), [a, b], m);
+  }
   // 沒有全部吃完: never none, never a guess; Aid 3 asks how much
   r = await run(2, '甲乙飯沒有全部吃完', left(1, 'none')); assert.deepStrictEqual(r.ops, []); assert.match(r.notice, /吃了多少/);
   r = await run(2, '甲乙飯沒有全部吃完', left(1, 'some')); assert.deepStrictEqual(r.ops, []);
@@ -72,6 +76,12 @@ const del = no => ({ reply: '好的，已刪除。', ops: [{ op: 'removeDish', n
   await no('取消', 7, { selected: 7 }); await no('刪掉戊湯的份量', 7); await no('拿掉己糕裡的庚粒', 8); await no('刪掉', 7);
   r = await run(3, '刪掉己糕，戊湯是煮的', { reply: '好', ops: [{ op: 'removeDish', no: 8 }, { op: 'removeDish', no: 7 }, { op: 'cooking', no: 7, cooking: '煮' }] });
   assert.deepStrictEqual(r.ops, [{ op: 'removeDish', no: 8 }, { op: 'cooking', no: 7, cooking: '煮' }]);
+  // (review) not a request to delete the whole dish
+  for (const m of ['戊湯不刪', '我沒有刪戊湯', '戊湯不需要刪', '戊湯不是要刪掉', '戊湯刪錯了', '可以不刪戊湯嗎', '戊湯幹嘛刪掉', '除了戊湯以外都刪掉', '除了戊湯，剛剛加的都刪掉',
+    '戊湯拿掉香菜', '戊湯的香菜拿掉', '戊湯去掉冰塊', '刪掉戊湯上面的蔥花', '戊湯拿掉一半', '戊湯喝一半就好剩下刪掉', '全部刪掉', '戊湯吃完了刪掉己糕']) await no(m, 7, { selected: 7 });
+  await no('剛剛的取消', 8); await no('除了戊湯以外都刪掉', 8);
+  await ok('戊湯我沒吃刪掉', 7); await ok('戊湯加錯了，刪掉', 7); await ok('可以幫我刪掉戊湯嗎', 7);
+  r = await run(3, '戊湯和己糕都刪掉', { reply: '好', ops: [{ op: 'removeDish', no: 7 }, { op: 'removeDish', no: 8 }] }); assert.strictEqual(r.ops.length, 2);
   // same name on the photo and added: only when it is clear which one
   const twin = [...DISHES, { no: 9, name: '甲乙飯', userAdded: true, onPhoto: false, ingredients: [{ name: '甲乙飯' }] }];
   await no('刪掉甲乙飯', 9, { dishes: twin }); await ok('刪掉剛剛加的甲乙飯', 9, { dishes: twin });

@@ -133,7 +133,7 @@ button{ font: inherit; color: inherit; }
 .sum-table th:first-child, .sum-table td:first-child{ text-align: left; }
 .sum-note{ font-size: 12px; color: var(--ink-soft); }
 
-.toast{ position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); background: rgba(34, 28, 53, .92); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 30; max-width: 86vw; }
+.toast{ position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); background: rgba(34, 28, 53, .92); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 30; width: max-content; max-width: 86vw; }
 
 /* ---------- 12/17: meals, overview, Aids, tag card ---------- */
 .step-tag{ font-size: 13px; font-weight: 700; color: var(--purple-deep); background: var(--purple-soft); border-radius: 999px; padding: 3px 10px; }
@@ -364,3 +364,4 @@ button{ font: inherit; color: inherit; }
 @media (max-width: 340px){ .tc-left{ grid-template-columns: repeat(2, 1fr); } }
 .kcal-ai{ display: block; font-size: 11px; line-height: 1.2; color: #8a5a00; font-weight: 600; }
 .toast{ pointer-events: none; }
+.added-mark{ white-space: nowrap; }

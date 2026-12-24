@@ -41,6 +41,11 @@ const error = console.error; console.error = () => {};
   assert.deepStrictEqual(await f(body('子丑')), { httpStatus: 200, status: 'failed', reason: 'timeout' });
   slow = false; assert.strictEqual((await f(body('子丑'))).status, 'ok', 'a failure is not cached');
   assert.strictEqual((await make(() => { throw new Error('x'); })(body('子丑'))).reason, 'ai');
+  // at most N lookups at the same time; free again afterwards
+  let go; const gateP = new Promise(res => { go = res; });
+  f = S.create({ search: MF.search, maxRunning: 1, askText: async () => { await gateP; return { terms: ['丙丁'] }; }, askPhoto: async () => ({ id: 'f2' }) });
+  const first = f(body('子丑')); assert.strictEqual((await f(body('寅卯'))).reason, 'busy'); go();
+  assert.strictEqual((await first).status, 'ok'); assert.strictEqual((await f(body('寅卯'))).status, 'ok');
   // the foods quota: every candidate goes through it; a cached answer too
   const seen = []; f = make({ id: 'f2' });
   await f(body('子丑'), x => { seen.push(x.id); return true; }); assert.deepStrictEqual([...new Set(seen)].sort(), ['f2', 't3']);

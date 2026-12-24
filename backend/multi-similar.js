@@ -5,7 +5,7 @@
  * in  { name, dishName, others: [names of the dish's other ingredients], image: data URL of the meal photo }
  * out { status: 'ok', food: { id, name, unit, refWeightG } }   one item only, never the candidates, never kcal
  *     { status: 'none' }                                       nothing suitable (the database may lack this food)
- *     { status: 'failed', reason: 'timeout' | 'ai' | 'bad-id' | 'quota' }
+ *     { status: 'failed', reason: 'timeout' | 'ai' | 'bad-id' | 'quota' | 'busy' }
  *
  * 1. the AI writes a few search words  2. multi-foods.search → candidates (through the caller's foods quota)
  * 3. the AI (with the photo) picks one candidate id, or none; the id must be one of the candidates.
@@ -19,6 +19,7 @@ const MAX_TERMS = 6;
 const PER_TERM = 6;
 const MAX_CANDIDATES = 40;
 const CACHE_MAX = 500;
+const MAX_RUNNING = 8;         // lookups at the same time (each holds a photo in memory, also after its timeout) 【待研究助理確認】
 const TIMEOUT_MS = 20000;      // both AI calls together 【待研究助理確認】
 
 const str = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f"「」{}]/g, '').trim().slice(0, max) : '');
@@ -66,7 +67,8 @@ function candidates(words, search){
  * askText(prompt) / askPhoto(image, prompt) → the AI's parsed JSON.
  * gate(food) → false when this caller may not see that food any more (foods quota).
  */
-function create({ search, askText, askPhoto, timeoutMs = TIMEOUT_MS }){
+function create({ search, askText, askPhoto, timeoutMs = TIMEOUT_MS, maxRunning = MAX_RUNNING }){
+  let running = 0;
   const cache = new Map();      // key → Promise(result); ok / none are kept, failures are not
   async function ask(r, gate, state){
     const t = await askText(termsPrompt(r));
@@ -96,8 +98,11 @@ function create({ search, askText, askPhoto, timeoutMs = TIMEOUT_MS }){
     const key = require('crypto').createHash('sha256').update(JSON.stringify([r.name, r.dishName, [...r.others].sort(), r.image])).digest('hex');
     let p = cache.get(key);
     if (!p){
+      if (running >= maxRunning) return { httpStatus: 200, status: 'failed', reason: 'busy' };
       const state = { over: false };
-      p = withTimeout(ask(r, gate, state), state);
+      running++;
+      const job = ask(r, gate, state).finally(() => { running--; });      // counted until the AI call really ends
+      p = withTimeout(job, state);
       cache.set(key, p);
       if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
       p.then(x => { if (x.status === 'failed' || x.limited) cache.delete(key); });

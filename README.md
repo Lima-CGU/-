@@ -699,9 +699,9 @@ python3 -m http.server 8000
 - **輸入列**：輸入框＋「送出」（紫色），下一列「🎤 按這裡說話」（錄音中「正在聽…」紅色），「完成修改」（綠色）用線隔開。輸入框還有字就按「完成修改」→「還有一句沒送出」：送出這句／直接完成。事件 `unsent_prompt_shown {length}`、`unsent_prompt_choice {choice: send|finish, length}`，不記內容。
 - **新菜的位置**：接在送出那句話（點選：打開搜尋畫面）當時選中的菜下面，沒選中排最後。`no` 不重排，`dishes[]` 仍照 `no`，`displayPosition` 是畫面上的位置。新增後捲到新菜、亮 2 秒、提示「已新增 ⑦ 菜名」。
 - **刪除整道菜**：只限受試者自己新增的（`origin: 'user'`）。語音／對話要使用者真的說了要刪那道菜，後端 `multi-chat.js` `deleteTargets()` 驗證；AI 辨識的菜不能刪。修正紀錄 `dish-remove`（原本的 `dish-add` 保留）、事件 `dish_removed`（另有 `dish_remove_asked`／`dish_remove_cancelled`），刪掉的菜存在 `deletedDishes[]`（含 `deletedAt`、`deletedAid`、`deletedVia`）。刪掉的編號不再使用。
-- **吃了多少的說法**：`backend/multi-leftover.js`（前後端同一份）聽得懂新舊說法，以使用者的話為準，不看 AI 填的值；「剩一點」= some、「只吃一點」= lots、「沒有全部吃完」= 沒說吃了多少（不填）。
+- **吃了多少的說法**：`backend/multi-leftover.js`（前後端同一份）聽得懂新舊說法，以使用者的話為準，不看 AI 填的值；「剩一點」= some、「只吃一點」= lots、「沒有全部吃完」= 沒說吃了多少（不填）。否定句（不是剩很多）不算；「快吃完／幾乎吃完」由 AI 判斷。刪除只認「刪掉＋菜名」這類整句，句中有其他內容（香菜、一半）、否定或「除了…」都不刪。
 - **食物搜尋**：2 個字以上時，順序相同但不相連也找得到，排在相連的後面，短的優先。
-- **相似食材**（`backend/multi-similar.js`，`POST /api/multi/similar`）：使用者自己輸入（`matchType: 'free'`）或說出、但找不到資料的食材，AI 先提搜尋詞，再從資料庫候選中選一個最相似的（只能選候選的 id，也可以說沒有）；熱量由 `/api/multi/kcal` 用資料庫數字算。畫面只顯示熱量和「AI 估算」。伺服器逾時 20 秒、同樣輸入有快取、每個 IP 每分鐘 40 次、候選計入 foods 查詢配額。存在食材的 `similar {status, foodId, foodName, reason, latencyMs}`，`kcalSource` 為 `similar-estimate`。`status`：ok／none（沒有合適的，資料庫可能要補）／failed／pending（按「完成」時還沒查完）。混合菜只改整道菜名、AI 草稿原本的食材不查。
+- **相似食材**（`backend/multi-similar.js`，`POST /api/multi/similar`）：使用者自己輸入（`matchType: 'free'`）或說出、但找不到資料的食材，AI 先提搜尋詞，再從資料庫候選中選一個最相似的（只能選候選的 id，也可以說沒有）；熱量由 `/api/multi/kcal` 用資料庫數字算。畫面只顯示熱量和「AI 估算」。伺服器逾時 20 秒、同樣輸入有快取、每個 IP 每分鐘 40 次、全站同時最多 8 個、候選計入 foods 查詢配額。存在食材的 `similar {status, foodId, foodName, reason, latencyMs}`，`kcalSource` 為 `similar-estimate`。`status`：ok／none（沒有合適的，資料庫可能要補）／failed／pending（按「完成」時還沒查完）。混合菜只改整道菜名、AI 草稿原本的食材不查。
 - **CSV (a) 最後新增**：`displayPosition, leftoverCode, ingredientSimilarIds, ingredientSimilarNames, ingredientSimilarStatus`。刪掉的菜不在 CSV (a)，在 CSV (b) 看得到新增和刪除。
 
 ### 紀錄（Firestore `multi_meals`，每位受試者每餐一筆）

@@ -30,18 +30,19 @@ function modelReply(msg){
   if (/加戊湯和己糕/.test(msg)) return op([{ op: 'addDish', name: '戊湯', category: 'food' }, { op: 'addDish', name: '己糕', category: 'food' }]);
   if (/刪掉剛剛加的戊湯/.test(msg)) return op({ op: 'removeDish', no: 7 }, '好的，已刪除戊湯。');
   if (/刪掉甲乙飯/.test(msg)) return op({ op: 'removeDish', no: 1 }, '好的，已刪除甲乙飯。');
-  if (/加午未糕100克/.test(msg)) return op({ op: 'addDish', name: '午未糕', category: 'food', amount: 100, unit: '克' });
+  if (/加午未糕塊?100克/.test(msg)) return op({ op: 'addDish', name: /糕塊/.test(msg) ? '午未糕塊' : '午未糕', category: 'food', amount: 100, unit: '克' });
   if (/再加戊湯/.test(msg)) return op({ op: 'addDish', name: '戊湯', category: 'food' });
   if (/加戊湯/.test(msg)) return op({ op: 'addDish', name: '戊湯', category: 'food', amount: 1, unit: '碗' });
   if (/剩一點/.test(msg)) return op({ op: 'leftover', no: 1, leftover: 'lots' });          // the model has it backwards: the user's words win
   if (/只吃一點/.test(msg)) return op({ op: 'leftover', no: 1, leftover: 'some' });
+  if (/⑧只喝一半/.test(msg)) return op({ op: 'leftover', no: 8, leftover: 'half' });
   if (/沒有全部吃完/.test(msg)) return op({ op: 'leftover', no: 1, leftover: 'none' });
   if (/吃了一半|剩一半/.test(msg)) return { reply: '好的，甲乙飯剩一半。', ops: [{ op: 'leftover', no: 1, leftover: 'half' }], suggestions: ['剩一些', '沒有了'] };
   return op([], '沒有聽懂。');
 }
 
 // 相似食材 (g): the real multi-similar.js with a mocked AI, by the typed name
-const similar = require('../backend/multi-similar').create({ search: multiFoods.search, timeoutMs: 700,
+const similar = require('../backend/multi-similar').create({ search: multiFoods.search, timeoutMs: 2500, maxRunning: 99,      // (the hanging answers of all scenarios share this one)
   askText: async () => ({ terms: ['庚辛', '戊湯'] }),
   askPhoto: async (img, p) => (/午未糕/.test(p) ? { id: 'f4' } : /申酉餅/.test(p) ? { id: null } : /戌亥羹/.test(p) ? { id: 'f1' } : new Promise(() => {})) });
 
@@ -101,7 +102,8 @@ async function open(browser, name, { height = 844, aid, kcalDelay = 0, extra } =
       await page.click('#pkBar .pk-btn'); await page.waitForSelector('.pk', { state: 'detached' });
     },
     noHScroll: async where => { const w = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]); assert.ok(w[0] <= w[1], `${where}: horizontal scroll ${w}`); },
-    inView: async sel => { await wait(650); const b = await page.locator(sel).boundingBox(); const body = await page.locator('#mDraftBody').boundingBox();
+    inView: async sel => { await wait(650); let b = null; for (let i = 0; i < 5 && !b; i++) b = await page.locator(sel).boundingBox();   // (null = the list was drawn again at that moment)
+      const body = await page.locator('#mDraftBody').boundingBox();
       assert.ok(b && b.y >= body.y - 2 && b.y + b.height <= body.y + body.height + 2, `${sel} is on screen: ${JSON.stringify([b, body])}`); },
     finish: async () => { await page.click('#mEditDoneBtn'); await page.waitForSelector('[data-screen="overview"]:not([hidden])'); },
     save: async () => { await page.click('#mOverviewNextBtn'); await page.waitForSelector('[data-screen="between"]:not([hidden])'); for (let i = 0; i < 40 && !uploads.length; i++) await wait(50); return uploads[uploads.length - 1]; }
@@ -153,6 +155,7 @@ const SCENARIOS = {
     await t.page.locator('[data-act="remove-dish"]').scrollIntoViewIfNeeded(); await t.shot('aid1-remove-button');
     await t.page.click('[data-act="remove-dish"]');
     assert.strictEqual(await t.page.textContent('.ask-box h3'), '要刪除「戊湯」嗎？');
+    assert.ok(await t.page.isHidden('#mToast'), 'the toast is never over the question');
     await t.shot('remove-ask');
     await t.page.click('.ask-box [data-key="cancel"]');
     assert.strictEqual((await t.dishes()).length, 7, 'cancel keeps it');
@@ -202,6 +205,12 @@ const SCENARIOS = {
     assert.strictEqual((await t.dishes()).length, 6);
     const c = (await t.corr()).pop(); assert.strictEqual(c.field, 'dish-remove'); assert.strictEqual(c.via, 'typed'); assert.strictEqual(c.confirmed, true);
     assert.strictEqual(t.chat[1].dishes.find(d => d.no === 7).userAdded, true); assert.strictEqual(t.chat[1].dishes[0].userAdded, false);
+    // a proposal waiting for 確認更新 is dropped when its dish is deleted from the list
+    await t.say('加戊湯'); await t.page.locator('.confirm-box [data-ok="1"]').last().click();
+    await t.say('⑧只喝一半'); await t.page.click('.dish-del'); await t.page.click('.ask-box [data-key="remove"]');
+    assert.ok(await t.page.locator('.confirm-box [data-ok="1"]').last().isDisabled());
+    const last = await t.page.evaluate(() => { const m = window.__multi.meal.messages.filter(x => x.role === 'ai' && x.decision).pop(); return [m.decision, m.skipReason]; });
+    assert.deepStrictEqual(last, ['skipped', 'dish-removed']);
     return t;
   },
   /* d + 1 + 2 + 3: mic, buttons, the words not sent */
@@ -309,6 +318,7 @@ const SCENARIOS = {
     await t.shot('aid1-similar');
     await p.click('.tc-panel [data-unit="條"]'); await p.click('.tc-panel [data-step="1"]');
     await p.waitForSelector('.ing-unit-hint'); assert.match(await p.textContent('.tc-sum'), /無法估算/, 'a unit that cannot be converted: not calculated');
+    assert.ok(!/AI 估算/.test(await p.textContent('.ing-stat')));
     await p.click('.tc-panel [data-unit="克"]'); for (let i = 0; i < 5; i++) await p.click('.tc-panel [data-step="1"]');
     await p.waitForFunction(() => /60 kcal/.test(document.querySelector('.tc-sum').textContent));
     await t.addByPicker('申酉餅'); assert.strictEqual(await status('申酉餅'), 'none');
@@ -319,9 +329,11 @@ const SCENARIOS = {
     await t.marker(2).click(); await p.click('[data-act="rename-dish"]'); await p.fill('#pkInput', '亂取名'); await p.waitForSelector('.pk .pk-row.is-free'); await p.click('.pk .pk-row.is-free'); await p.click('#pkBar .pk-btn');
     await t.wait(200); assert.strictEqual(t.similarBodies.length, n, 'no lookup for a whole-dish rename or for the AI draft\'s own foods');
     // said in 語音打字輸入, not in the database
-    await t.aidTab(2); await t.say('加午未糕100克');
-    // timeout: 完成 is not held up; saved as pending
-    await t.aidTab(1); await t.addByPicker('子丑茶'); await t.finish();
+    await t.aidTab(2); await t.say('加午未糕塊100克');
+    // timeout / the calories still being calculated: 完成 is not held up; saved as pending
+    await t.aidTab(1); await t.addByPicker('子丑茶');
+    t.state.kcalDelay = 3000; const saidNo = await p.evaluate(() => window.__multi.dishes.find(d => d.ingredients[0].amount === 100).no);
+    await p.click(`.tag-extra[data-no="${saidNo}"]`); await p.locator('.tc-tags .tag').first().click(); await p.click('.tc-panel [data-step="1"]'); await t.finish();
     const t0 = Date.now(); const r = await t.save(); assert.ok(Date.now() - t0 < 700, '完成 does not wait');
     const ing = name => r.dishes.flatMap(d => d.ingredients).find(g => g.name === name);
     const a = ing('午未糕');
@@ -330,6 +342,7 @@ const SCENARIOS = {
     assert.strictEqual(ing('申酉餅').similar.status, 'none'); assert.strictEqual(ing('戌亥羹').similar.status, 'failed'); assert.strictEqual(ing('戌亥羹').similar.reason, 'bad-id');
     assert.strictEqual(ing('子丑茶').similar.status, 'pending'); assert.ok(!ing('丙丁').similar && !ing('壬菜').similar);
     assert.ok(t.similarBodies.every(x => /^data:image\/jpeg/.test(x.image) && x.dishName && Array.isArray(x.others)));
+    const late = r.dishes.find(d => d.no === saidNo).ingredients[0]; assert.strictEqual(late.name, '午未糕塊'); assert.strictEqual(late.similar.status, 'pending'); assert.strictEqual(late.kcal, null);
     const names = r.dishes.map(d => d.name); ['午未糕', '申酉餅', '戌亥羹', '子丑茶'].forEach(x => assert.ok(names.includes(x), 'the typed name is unchanged'));
     records.validateRecord(r);
     return t;

@@ -104,6 +104,7 @@
   }
   // a question with buttons: buttons = [{ key, label, cls }]; dismiss = the key for a tap outside / Esc (none → must choose)
   function askBox(text, buttons, onChoice, dismiss){
+    $('mToast').hidden = true;             // never over the question
     const back = document.createElement('div');
     back.className = 'sheet-backdrop ask-box';
     back.innerHTML = `<div class="sheet" role="alertdialog" aria-modal="true" aria-label="${esc(text)}"><h3>${esc(text)}</h3>
@@ -634,7 +635,7 @@
       const tg = fieldTagger(d);
       const ex = EXTRAS.map(e => extraText(d.extras[e.key]) ? `${e.label} ${extraText(d.extras[e.key])}` : '').filter(Boolean).join('、');
       return `<article class="saved-dish">
-        <div class="saved-head">${numHtml(d, d.firstEditAt ? 'done' : 'on')}<b class="dish-name">${esc(d.name)}${d.onPhoto ? '' : ' <small>（補充）</small>'}</b>${modTag(d)}${kcalHtml(d)}</div>
+        <div class="saved-head">${numHtml(d, d.firstEditAt ? 'done' : 'on')}<b class="dish-name">${esc(d.name)}${d.onPhoto ? '' : ' <small class="added-mark">（補充）</small>'}</b>${modTag(d)}${kcalHtml(d)}</div>
         <dl class="ov">
           <dt>食材</dt><dd>${esc(amountText(d))} ${tg('ing')}</dd>
           <dt>吃多少</dt><dd>${esc(leftoverText(d) || leftoverLabel('none'))} ${tg('left')}</dd>
@@ -772,7 +773,7 @@
     list.hidden = aid === 1;
     list.innerHTML = orderedDishes().map(d => !aid ? draftRowHtml(d) : `<li class="dish-row${d.no === selectedNo ? ' is-on' : ''}${isNew(d)}" data-no="${d.no}">
       ${numHtml(d)}
-      <span class="name">${esc(d.name)}${d.onPhoto ? '' : ' <small>（補充）</small>'}${modTag(d)}
+      <span class="name">${esc(d.name)}${d.onPhoto ? '' : ' <small class="added-mark">（補充）</small>'}${modTag(d)}
         <small class="ings">${esc(amountText(d))}${d.cooking ? `・${esc(d.cooking)}` : ''}${d.sweetness ? `・${esc(d.sweetness)}` : ''}${leftoverText(d) ? `・${esc(leftoverText(d))}` : ''}${EXTRAS.map(e => extraText(d.extras[e.key]) ? `・${e.label} ${esc(extraText(d.extras[e.key]))}` : '').join('')}${d.plate ? `・盤子${esc(d.plate)}` : ''}</small></span>
       ${kcalHtml(d)}${canRemove(d) ? `<button type="button" class="dish-del" data-del="${d.no}" aria-label="刪除${esc(d.name)}">刪除</button>` : ''}</li>`).join('');
     list.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); askRemoveDish(dishes.find(x => x.no === Number(b.dataset.del))); }));
@@ -785,7 +786,7 @@
     const tg = fieldTagger(d);
     const cook = d.category === 'beverage' ? `甜度 ${esc(d.sweetness || '未填')} ${tg('cook')}` : `烹調 ${esc(d.cooking || '—')} ${tg('cook')}`;
     return `<li class="dish-row dish-row-draft" data-no="${d.no}">${numHtml(d)}
-      <span class="name">${esc(d.name)}${d.onPhoto ? '' : ' <small>（補充）</small>'}${modTag(d)}
+      <span class="name">${esc(d.name)}${d.onPhoto ? '' : ' <small class="added-mark">（補充）</small>'}${modTag(d)}
         <small class="ings">食材 ${esc(amountText(d))} ${tg('ing')}</small>
         <small class="ings">${cook}・${esc(leftoverText(d) || leftoverLabel('none'))} ${tg('left')}</small></span>
       ${kcalHtml(d)}</li>`;
@@ -1002,7 +1003,7 @@
     else if (g.similar && !g.matchPending){
       const st = g.similar.status, has = ingKcal(g) != null;
       stat = has ? 'AI 估算' : st === 'pending' || (g.nut && g.nut.similarKcal === 'loading') ? '熱量估算中…'
-        : st === 'ok' && g.amount == null ? '填上份量後，熱量由 AI 估算' : st === 'ok' && !unitOk(g) ? 'AI 估算' : m && m.matchType === 'free' ? '自己輸入，沒有熱量資料' : '沒有熱量資料';
+        : st === 'ok' && g.amount == null ? '填上份量後，熱量由 AI 估算' : m && m.matchType === 'free' ? '自己輸入，沒有熱量資料' : '沒有熱量資料';
       cls = has ? 'est' : 'no';
     }
     else if (m && m.matchType === 'free'){ stat = '自己輸入，沒有熱量資料'; cls = 'no'; }
@@ -1247,6 +1248,11 @@
     logEvent('dish_removed', { no: d.no, name: d.name, via });
     meal.deletedDishes.push(JSON.parse(JSON.stringify({ ...dishRecord(d), displayPosition: position, deletedAt: c.at, deletedAid: aid, deletedVia: via })));
     d.removed = true;
+    const p = meal.pendingConfirm;           // a proposal about this dish can no longer be applied
+    if (p && (p.ops || []).some(o => o.no === d.no)){
+      dropPending('dish-removed');
+      if (p.ops.some(o => o.no !== d.no)) toast('剛才的更新已取消，請再說一次', true);
+    }
     d.ingredients.forEach(g => { g.nutToken = (g.nutToken || 0) + 1; });   // a calorie answer still on its way is dropped
     dishes = dishes.filter(x => x !== d);
     if (selectedNo === d.no){
@@ -1262,8 +1268,10 @@
   /* ---------- Aid 2 / Aid 3: voice + typing + AI option buttons ---------- */
   const input = $('mChatInput');
   input.addEventListener('input', () => {
+    const log = $('mDraftBody'), atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 24;
     input.style.height = 'auto';
     input.style.height = Math.min(input.scrollHeight, 110) + 'px';
+    if (atEnd) log.scrollTop = log.scrollHeight;      // the AI's last question stays visible
   });
   input.addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); send(); }
@@ -1507,7 +1515,7 @@
     box.innerHTML = `<p>${esc(ops.map(opSummary).filter(Boolean).join('；'))}</p>
       <div class="quick"><button type="button" class="quick-btn is-main" data-ok="1">確認更新</button><button type="button" class="quick-btn" data-ok="0">不用</button></div>`;
     el.appendChild(box);
-    meal.pendingConfirm = { aiMsg, box };
+    meal.pendingConfirm = { aiMsg, box, ops };
     box.querySelectorAll('[data-ok]').forEach(b => b.addEventListener('click', () => {
       if (!meal || meal.pendingConfirm == null || meal.pendingConfirm.aiMsg !== aiMsg) return;
       const ok = b.dataset.ok === '1';
@@ -1793,7 +1801,7 @@
         kcalAmount: i.nut && i.nut.kcalAmount != null ? i.nut.kcalAmount : null, kcalUnit: i.nut && i.nut.kcalUnit ? i.nut.kcalUnit : null,
         unitConv: i.nut && i.nut.unitConv ? i.nut.unitConv : null,
         // (12/24) 相似食材（只給後台看；和上面的 foodId / foodName / matchType 分開）
-        ...(i.similar ? { similar: { status: i.similar.status, foodId: i.similar.foodId, foodName: i.similar.foodName,
+        ...(i.similar ? { similar: { status: i.nut && i.nut.similarKcal === 'loading' ? 'pending' : i.similar.status, foodId: i.similar.foodId, foodName: i.similar.foodName,
           ...(i.similar.reason ? { reason: i.similar.reason } : {}), ...(i.similar.latencyMs != null ? { latencyMs: i.similar.latencyMs } : {}) } } : {}),
         nutrition: i.nut && i.nut.status !== 'loading' ? i.nut : { status: 'failed' } })),
       sweetness: d.category === 'beverage' ? (d.sweetness || null) : null,
