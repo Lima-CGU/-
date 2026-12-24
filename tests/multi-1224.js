@@ -30,6 +30,7 @@ function modelReply(msg){
   if (/加戊湯和己糕/.test(msg)) return op([{ op: 'addDish', name: '戊湯', category: 'food' }, { op: 'addDish', name: '己糕', category: 'food' }]);
   if (/刪掉剛剛加的戊湯/.test(msg)) return op({ op: 'removeDish', no: 7 }, '好的，已刪除戊湯。');
   if (/刪掉甲乙飯/.test(msg)) return op({ op: 'removeDish', no: 1 }, '好的，已刪除甲乙飯。');
+  if (/加午未糕100克/.test(msg)) return op({ op: 'addDish', name: '午未糕', category: 'food', amount: 100, unit: '克' });
   if (/再加戊湯/.test(msg)) return op({ op: 'addDish', name: '戊湯', category: 'food' });
   if (/加戊湯/.test(msg)) return op({ op: 'addDish', name: '戊湯', category: 'food', amount: 1, unit: '碗' });
   if (/剩一點/.test(msg)) return op({ op: 'leftover', no: 1, leftover: 'lots' });          // the model has it backwards: the user's words win
@@ -39,11 +40,16 @@ function modelReply(msg){
   return op([], '沒有聽懂。');
 }
 
+// 相似食材 (g): the real multi-similar.js with a mocked AI, by the typed name
+const similar = require('../backend/multi-similar').create({ search: multiFoods.search, timeoutMs: 700,
+  askText: async () => ({ terms: ['庚辛', '戊湯'] }),
+  askPhoto: async (img, p) => (/午未糕/.test(p) ? { id: 'f4' } : /申酉餅/.test(p) ? { id: null } : /戌亥羹/.test(p) ? { id: 'f1' } : new Promise(() => {})) });
+
 async function open(browser, name, { height = 844, aid, kcalDelay = 0, extra } = {}){
   const ctx = await browser.newContext({ viewport: { width: 390, height }, deviceScaleFactor: 2 });
   const page = await ctx.newPage();
   page.setDefaultTimeout(10000);
-  const errors = [], uploads = [], chat = [];
+  const errors = [], uploads = [], chat = [], similarBodies = [];
   const state = { kcalDelay };
   page.on('pageerror', e => errors.push(`${name} pageerror: ${e.message}`));
   page.on('console', m => { if (m.type() === 'error' && !(extra && extra.allow && extra.allow.test(m.text()))) errors.push(`${name} console: ${m.text()}`); });
@@ -73,12 +79,13 @@ async function open(browser, name, { height = 844, aid, kcalDelay = 0, extra } =
       const { httpStatus, ...pl } = await multiChat.chat(body(), async () => modelReply(body().message), { foodNames: ['甲乙飯', '戊湯', '己糕'], model: 'mock' });
       return json(pl, httpStatus);
     }
+    if (u.pathname === '/api/multi/similar'){ similarBodies.push(body()); const { httpStatus, ...pl } = await similar(body()); return json(pl, httpStatus); }
     if (u.pathname === '/api/multi/records'){ uploads.push(body().record); return json({ ok: true }); }
     return json({ ok: true });
   });
   const wait = ms => page.waitForTimeout(ms);
   const T = {
-    page, errors, uploads, chat, state, wait, ctx, height,
+    page, errors, uploads, chat, similarBodies, state, wait, ctx, height,
     shot: n => page.screenshot({ path: path.join(OUT, `ui-${n}-${height}.png`) }),
     marker: no => page.locator(`#mOverlay .marker:has(.num:text-is("${no}"))`),
     corr: () => page.evaluate(() => window.__multi.meal.corrections),
@@ -280,6 +287,65 @@ const SCENARIOS = {
     assert.strictEqual(r.dishes[0].leftover, 'half'); assert.strictEqual(r.dishes[0].leftoverText, '吃了一半'); assert.strictEqual(r.dishes[1].leftover, null);
     const w = await p.evaluate(list => list.map(window.__multi.leftoverIn), ['剩一些', '剩一半', '剩很多', '全吃完', '吃了大部分', '吃了一半', '只吃一點點', '只吃幾口', '全部吃完', '剩一點', '只吃一點', '沒有全部吃完', '沒有了']);
     assert.deepStrictEqual(w, ['some', 'half', 'lots', 'none', 'some', 'half', 'lots', 'lots', 'none', 'some', 'lots', null, null]);
+    return t;
+  },
+  /* g + 8: the similar food — found / none / timeout / an id outside the candidates; found by in-order search too */
+  async similarFood(b, height){
+    const t = await open(b, 'similar', { aid: 1, height });
+    const p = t.page;
+    const status = name => p.waitForFunction(n => { const g = window.__multi.dishes.flatMap(d => d.ingredients).find(x => x.name === n); return g && g.similar && g.similar.status !== 'pending' && g.similar.status; }, name).then(h => h.jsonValue());
+    await p.click('#mAddDishBtn'); await p.fill('#pkInput', '庚辛糕');
+    await p.waitForSelector('.pk .pk-row[data-id="f4"]');                       // 庚大辛糕: in order, not together
+    await p.fill('#pkInput', '午未糕'); await p.waitForSelector('.pk .pk-row.is-free'); await p.click('.pk .pk-row.is-free');
+    await t.shot('picker-free'); await p.click('#pkBar .pk-btn'); await p.waitForSelector('.pk', { state: 'detached' });
+    assert.strictEqual(await status('午未糕'), 'ok');
+    assert.match(await p.textContent('.tc-sum'), /無法估算/, 'no portion → no calories');
+    assert.match(await p.textContent('.ing-stat'), /填上份量/);
+    await p.click('.tc-panel [data-unit="克"]'); for (let i = 0; i < 5; i++) await p.click('.tc-panel [data-step="1"]');
+    await p.waitForFunction(() => /60 kcal/.test(document.querySelector('.tc-sum').textContent));     // 50 g × 120 / 100
+    assert.strictEqual(await p.textContent('.ing-stat'), 'AI 估算');
+    assert.ok(!/庚大辛|已確認/.test(await p.evaluate(() => document.querySelector('#app').textContent)), 'never says which food, never 已確認');
+    assert.strictEqual(await p.locator('.tc-tags .tag.is-on .mk.no').count(), 1);
+    await t.shot('aid1-similar');
+    await p.click('.tc-panel [data-unit="條"]'); await p.click('.tc-panel [data-step="1"]');
+    await p.waitForSelector('.ing-unit-hint'); assert.match(await p.textContent('.tc-sum'), /無法估算/, 'a unit that cannot be converted: not calculated');
+    await p.click('.tc-panel [data-unit="克"]'); for (let i = 0; i < 5; i++) await p.click('.tc-panel [data-step="1"]');
+    await p.waitForFunction(() => /60 kcal/.test(document.querySelector('.tc-sum').textContent));
+    await t.addByPicker('申酉餅'); assert.strictEqual(await status('申酉餅'), 'none');
+    assert.match(await p.textContent('.ing-stat'), /沒有熱量資料/);
+    await t.addByPicker('戌亥羹'); assert.strictEqual(await status('戌亥羹'), 'failed');      // f1 was never a candidate
+    // a mixed dish renamed as a whole: the ingredients and calories stay, no lookup
+    const n = t.similarBodies.length;
+    await t.marker(2).click(); await p.click('[data-act="rename-dish"]'); await p.fill('#pkInput', '亂取名'); await p.waitForSelector('.pk .pk-row.is-free'); await p.click('.pk .pk-row.is-free'); await p.click('#pkBar .pk-btn');
+    await t.wait(200); assert.strictEqual(t.similarBodies.length, n, 'no lookup for a whole-dish rename or for the AI draft\'s own foods');
+    // said in 語音打字輸入, not in the database
+    await t.aidTab(2); await t.say('加午未糕100克');
+    // timeout: 完成 is not held up; saved as pending
+    await t.aidTab(1); await t.addByPicker('子丑茶'); await t.finish();
+    const t0 = Date.now(); const r = await t.save(); assert.ok(Date.now() - t0 < 700, '完成 does not wait');
+    const ing = name => r.dishes.flatMap(d => d.ingredients).find(g => g.name === name);
+    const a = ing('午未糕');
+    assert.strictEqual(a.matchType, 'free'); assert.strictEqual(a.foodId, null); assert.strictEqual(a.foodName, null); assert.strictEqual(a.kcalSource, 'similar-estimate');
+    assert.strictEqual(a.similar.status, 'ok'); assert.strictEqual(a.similar.foodId, 'f4'); assert.strictEqual(a.kcal, 60); assert.strictEqual(a.kcalAmount, 50);
+    assert.strictEqual(ing('申酉餅').similar.status, 'none'); assert.strictEqual(ing('戌亥羹').similar.status, 'failed'); assert.strictEqual(ing('戌亥羹').similar.reason, 'bad-id');
+    assert.strictEqual(ing('子丑茶').similar.status, 'pending'); assert.ok(!ing('丙丁').similar && !ing('壬菜').similar);
+    assert.ok(t.similarBodies.every(x => /^data:image\/jpeg/.test(x.image) && x.dishName && Array.isArray(x.others)));
+    const names = r.dishes.map(d => d.name); ['午未糕', '申酉餅', '戌亥羹', '子丑茶'].forEach(x => assert.ok(names.includes(x), 'the typed name is unchanged'));
+    records.validateRecord(r);
+    return t;
+  },
+  /* 8: said in 對話／語音 — looked up only when the existing estimate has nothing; a timeout ends as failed and nothing breaks */
+  async similarSaid(b, height){
+    const t = await open(b, 'similarSaid', { aid: 2, height });
+    const p = t.page;
+    await t.say('加午未糕100克');
+    await p.waitForFunction(() => /120 kcal\s*AI 估算/.test(document.querySelector('.dish-row[data-no="7"]').textContent));
+    await t.wait(700); await t.shot('aid2-similar'); await t.noHScroll('similar');
+    assert.strictEqual(t.similarBodies.length, 1, 'only the food the user said');
+    await t.aidTab(1); await t.addByPicker('子丑茶');
+    await p.waitForFunction(() => { const g = window.__multi.dishes[7].ingredients[0]; return g.similar && g.similar.status === 'failed' && g.similar.reason === 'timeout'; });
+    await t.finish(); const r = await t.save();
+    assert.strictEqual(r.dishes[6].kcal, 120); assert.strictEqual(r.dishes[6].ingredients[0].matchType, null); assert.strictEqual(r.dishes[7].kcal, null);
     return t;
   }
 };

@@ -362,3 +362,4 @@ button{ font: inherit; color: inherit; }
 .tag-extra{ scroll-margin-top: 8px; }
 @media (max-width: 380px){ .left-btn{ font-size: 13px; } }
 @media (max-width: 340px){ .tc-left{ grid-template-columns: repeat(2, 1fr); } }
+.kcal-ai{ display: block; font-size: 11px; line-height: 1.2; color: #8a5a00; font-weight: 600; }

@@ -96,4 +96,18 @@ assert.deepStrictEqual(r.near.map(x => x.id), ['x1', 'x2'], 'near: same last cha
 assert.deepStrictEqual(MF.browse(['主食']).groups.map(g => g.label), ['飯', '麵']);
 assert.deepStrictEqual(MF.browse(['主食', '飯']).items.map(x => x.id).sort(), ['x1', 'x2'], 'single detail level skipped');
 assert.deepStrictEqual(MF.browse(['點心']).items.map(x => x.id), ['x5'], 'empty sub levels skipped');
-console.log('multi-foods 12/21 OK');
+// 12/24: in order but not together → after every contiguous match, short names first
+MF._setFoods([
+  { id: 'y1', name: '甲大乙', category: '測', unit: '份', kcal: 1 }, { id: 'y2', name: '甲乙', category: '測', unit: '份', kcal: 1 },
+  { id: 'y3', name: '很長的名稱甲乙在這裡面', category: '測', unit: '份', kcal: 1 }, { id: 'y4', name: '甲乙丙', category: '測', unit: '份', kcal: 1 },
+  { id: 'y5', name: '乙大甲', category: '測', unit: '份', kcal: 1 }, { id: 'y6', name: '甲很大乙', category: '測', unit: '份', kcal: 1 },
+  { id: 'y7', name: '丁', category: '測', unit: '份', kcal: 1, _aliases: ['甲乙丁'] }, { id: 'y8', name: '戊', category: '測', unit: '份', kcal: 1, _aliases: ['甲小乙'] }
+]);
+r = MF.search('甲乙');
+assert.deepStrictEqual(r.items.map(x => x.id), ['y2', 'y4', 'y7', 'y3', 'y1', 'y6', 'y8']);
+assert.strictEqual(r.total, 7, 'the other order (乙大甲) is not found'); assert.deepStrictEqual(r.near, []);
+assert.strictEqual(MF.search('乙').items.length, 8, 'one character: as before');
+assert.deepStrictEqual(MF.exact(['甲乙'])['甲乙'].map(x => x.id), ['y2'], 'auto-confirm: the whole name only');
+MF._setFoods(Array.from({ length: 50 }, (_, i) => ({ id: 'z' + i, name: `甲${'大'.repeat(i % 5 + 1)}乙`, category: '測', unit: '份', kcal: 1 })));
+r = MF.search('甲乙'); assert.strictEqual(r.items.length, 30); assert.strictEqual(r.total, 50);
+console.log('multi-foods 12/21 + 12/24 OK');

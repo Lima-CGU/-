@@ -97,7 +97,13 @@ function out(f, extra){
 }
 
 /* ---------- search (README 第 7 節) ---------- */
-// rank: 0 exact, 1 starts with, 2 contains; a match on a TFND 俗名 counts the same but after a name match
+// (12/24) every character of q in the same order, not necessarily next to each other (甲乙 → 甲大乙)
+function inOrder(name, q){
+  let i = 0;
+  for (const ch of name) if (ch === q[i] && ++i === q.length) return true;
+  return false;
+}
+// rank: 0 exact, 1 starts with, 2 contains, 3 (query ≥ 2 characters) in order but not together; a match on a TFND 俗名 counts the same but after a name match
 function hitOf(f, q){
   const i = f._n.indexOf(q);
   if (i >= 0) return { rank: f._n === q ? 0 : i === 0 ? 1 : 2, alias: null, len: f._n.length, at: i };
@@ -108,7 +114,10 @@ function hitOf(f, q){
     const r = a === q ? 0 : j === 0 ? 1 : 2;
     if (!best || r < best.rank) best = { rank: r, alias: f._aliases[k], len: f._n.length, at: -1 };
   });
-  return best;
+  if (best || q.length < 2) return best;
+  if (inOrder(f._n, q)) return { rank: 3, alias: null, len: f._n.length, at: -1 };
+  const k = f._a.findIndex(a => inOrder(a, q));
+  return k < 0 ? null : { rank: 3, alias: f._aliases[k], len: f._n.length, at: -1 };
 }
 function lcs(a, b){
   let best = 0, prev = new Array(b.length + 1).fill(0);
@@ -241,5 +250,5 @@ function kcalFor(body){
   return { httpStatus: 200, foodId: food.id, ...calcKcal(food, b.amount, typeof b.unit === 'string' ? b.unit.slice(0, 8) : null, cooking) };
 }
 
-module.exports = { init, search, exact, categories, browse, calcKcal, servings, unitsFor, kcalFor, getStatus: () => ({ ...status }), _setFoods,
+module.exports = { init, search, exact, categories, browse, calcKcal, servings, unitsFor, kcalFor, byId, getStatus: () => ({ ...status }), _setFoods,
   SEARCH_MAX, NEAR_MAX, BROWSE_MAX };

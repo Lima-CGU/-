@@ -73,6 +73,7 @@
   let finishing = false;   // 完成 is saving
   const CHAT_TIMEOUT_MS = 25000;
   const DETECT_TIMEOUT_MS = 60000;   // 一次 AI 辨識最多等多久 【待研究助理確認】
+  const SIMILAR_TIMEOUT_MS = 25000;  // 相似食材最多等多久（伺服器自己 20 秒） 【待研究助理確認】
   const DETECT_TRIES = 2;            // 失敗或逾時自動重試 1 次
   // ?draft=fixed: 開發測試用舊的固定草稿（multi-config.json meals[].dishes），正式一律 AI 即時辨識
   const DRAFT_MODE = (() => { try { return new URLSearchParams(location.search).get('draft') === 'fixed' ? 'fixed' : 'ai'; } catch (e){ return 'ai'; } })();
@@ -298,8 +299,9 @@
     return list.filter(u => typeof u === 'string' && u);
   };
   // → { amount, unit, conv } in a unit /api/multi/kcal understands, or null (cannot be converted)
-  function dbAmount(g, amount){
-    const f = g && g.food;
+  // (food: another item than g.food — the similar food of a typed name, 12/24)
+  function dbAmount(g, amount, food){
+    const f = food || (g && g.food);
     const a = amount != null ? amount : g && g.amount;
     if (!f || !(a > 0) || !g.unit) return null;
     const own = (PK && PK.unitsFor(f)) || [];
@@ -326,7 +328,8 @@
     if (g.unit) list.unshift(g.unit);
     return [...new Set(list)];
   };
-  const unitOk = g => g.unit == null || !g.food || dbAmount(g, 1) != null;
+  const similarFood = g => (g && !g.food && g.similar && g.similar.status === 'ok' ? g.similar.food : null);
+  const unitOk = g => g.unit == null || !(g.food || similarFood(g)) || dbAmount(g, 1, similarFood(g)) != null;
   // 名稱完全相同 → 自動確認（README 5.3：同名多筆用 pickPreferred，不問使用者）；每個食材只試一次
   async function autoMatch(pairs){
     const todo = pairs.filter(x => x.g && x.g.name && !x.g.match && !x.g.matchTried);
@@ -363,6 +366,7 @@
     return out;
   }
   async function updateIngNut(d, g){
+    if (g.food || (g.similar && g.similar.forName !== g.name)) g.similar = null;   // matched / renamed: the old similar food is gone
     if (d.removed || g.matchPending) return;              // deleted; or autoMatch calls back when it knows
     const token = (g.nutToken || 0) + 1;
     g.nutToken = token;
@@ -383,16 +387,63 @@
       return;
     }
     // 自己輸入的名稱：沒有熱量資料（README）
-    if (g.match && g.match.matchType === 'free'){ g.nut = { status: 'free' }; renderAll(); return; }
+    if (g.match && g.match.matchType === 'free'){ await updateSimilar(d, g, token, { status: 'free' }); return; }
     // 沒對到資料庫（AI 草稿、語音／對話說的名稱）：沿用原本的 AI 推估
     g.nut = { status: 'loading' };
     let r = await fetchNutrition(ingPayload(d, g));
     if (r.status === 'needs-count') r = await fetchNutrition(ingPayload(d, g, r.countUnit || '個'));
     if (g.nutToken !== token) return;
+    // 使用者說出的食材，現有推估找不到資料 → 相似食材；AI 草稿原本的食材不找
+    if (r.status === 'none' && g.saidByUser){ await updateSimilar(d, g, token, { status: 'none', estimate: 'ai' }); return; }
     g.nut = r.status === 'ok'
       ? { status: 'ok', perUnitKcal: r.kcal, matchedName: r.matchedName || null, source: r.source || null, match: r.match || null, estimate: 'ai' }
       : { status: r.status || 'failed', estimate: 'ai' };
     renderAll();
+  }
+  /* (12/24) 自己輸入／說出、資料庫沒有的食材：AI 從資料庫選一個最相似的（/api/multi/similar），熱量由 /api/multi/kcal 用資料庫數字算。
+     存在 g.similar（不寫進 g.food / g.match）；畫面只顯示熱量和「AI 估算」，不顯示是哪個食材。
+     不算「計算中」：不擋操作、不擋「完成」（來不及的存成 pending）。 */
+  const SIMILAR_TRIES = 2;       // a failed one is asked again at the next change of this ingredient, once
+  async function updateSimilar(d, g, token, base){
+    if (g.similar && g.similar.forName !== g.name) g.similar = null;
+    const s = g.similar;
+    g.nut = { ...base };
+    if (!s || (s.status === 'failed' && s.tries < SIMILAR_TRIES)) askSimilar(d, g, s ? s.tries + 1 : 1);
+    if (s && s.status === 'ok' && g.amount != null){
+      const conv = dbAmount(g, null, s.food);
+      if (!conv) g.nut = { ...base, similarKcal: 'no-unit' };
+      else {
+        g.nut = { ...base, similarKcal: 'loading' };
+        renderAll();
+        const r = await fetchKcal({ foodId: s.foodId, amount: conv.amount, unit: conv.unit,
+          cooking: d.category === 'beverage' || !d.cooking ? null : (COOKING_TO_API[d.cooking] || d.cooking) });
+        if (g.nutToken !== token || d.removed) return;
+        const used = { kcalAmount: conv.amount, kcalUnit: conv.unit, unitConv: conv.conv };
+        g.nut = r.status === 'ok' ? { status: 'ok', source: 'similar', total: r.kcal, foodKcal: r.foodKcal, oilKcal: r.oilKcal, servings: r.servings, ...used }
+          : { ...base, similarKcal: r.status || 'failed' };
+      }
+    }
+    renderAll();
+  }
+  async function askSimilar(d, g, tries){
+    const forName = g.name, mine = g.similar = { status: 'pending', forName, foodId: null, foodName: null, tries };
+    const t0 = performance.now();
+    let out = { status: 'failed', reason: 'network' };
+    try {
+      const image = await photoDataUrl(mealCfg.image);
+      const { res, data } = await postJson(`${BACKEND_URL}/api/multi/similar`, { name: forName, dishName: d.name,
+        others: d.ingredients.filter(x => x !== g).map(x => x.name), image }, SIMILAR_TIMEOUT_MS);
+      if (res.ok && data && data.status === 'ok' && data.food && data.food.id && data.food.unit) out = data;
+      else if (res.ok && data && data.status === 'none') out = { status: 'none' };
+      else out = { status: 'failed', reason: (res.ok && data && data.reason) || `http ${res.status}` };
+    } catch (err){ out.reason = err && err.name === 'AbortError' ? 'timeout' : 'network'; }
+    // deleted, renamed or the meal is over: the answer is dropped
+    if (g.similar !== mine || g.name !== forName || d.removed || !dishes.includes(d) || !d.ingredients.includes(g)) return;
+    Object.assign(mine, { status: out.status, latencyMs: Math.round(performance.now() - t0) }, out.status === 'ok'
+      ? { foodId: String(out.food.id), foodName: out.food.name, food: { id: String(out.food.id), name: out.food.name, unit: out.food.unit, refWeightG: out.food.refWeightG == null ? null : out.food.refWeightG } }
+      : out.status === 'failed' ? { reason: String(out.reason || '').slice(0, 40) } : {});
+    logEvent('similar_food', { no: d.no, name: forName, status: mine.status, ...(mine.foodId ? { foodId: mine.foodId } : {}), ...(mine.reason ? { reason: mine.reason } : {}) });
+    if (mine.status === 'ok') updateIngNut(d, g); else renderAll();
   }
   function updateNutrition(d, onlyIng){
     const list = onlyIng ? [onlyIng] : d.ingredients;
@@ -420,14 +471,16 @@
     const loading = d.ingredients.some(g => g.matchPending || (g.nut && g.nut.status === 'loading'));
     const known = d.ingredients.map(ingKcal).filter(v => v != null);
     return { loading, kcal: known.length ? Math.round(known.reduce((a, b) => a + b, 0) * eatenShare(d)) : null,
-      missing: d.ingredients.length - known.length };
+      missing: d.ingredients.length - known.length,
+      similar: d.ingredients.some(g => g.nut && g.nut.source === 'similar' && ingKcal(g) != null),
+      waiting: d.ingredients.some(g => g.similar && !g.food && ((g.similar.status === 'pending' && g.amount != null) || (g.nut && g.nut.similarKcal === 'loading'))) };
   }
   const kcalOf = d => kcalInfo(d).kcal;
   function kcalHtml(d){
     const k = kcalInfo(d);
     if (k.loading) return '<span class="kcal muted">計算中…</span>';
-    if (k.kcal == null) return '<span class="kcal muted">無法估算</span>';
-    return `<span class="kcal">${k.kcal} kcal${k.missing ? '<small class="kcal-part">（部分）</small>' : ''}</span>`;
+    if (k.kcal == null) return `<span class="kcal muted">${k.waiting ? '估算中…' : '無法估算'}</span>`;
+    return `<span class="kcal">${k.kcal} kcal${k.missing ? '<small class="kcal-part">（部分）</small>' : ''}${k.similar ? '<small class="kcal-ai">AI 估算</small>' : ''}</span>`;
   }
   function totalHtml(){
     const known = dishes.map(kcalOf).filter(v => v != null);
@@ -946,6 +999,12 @@
     let stat = '', cls = '';
     if (g.food && m && m.matchType === 'estimate'){ stat = `以「${g.food.name}」估算・${g.food.category}・${basisOf(g.food)}`; cls = 'est'; }
     else if (g.food){ stat = `✓ 已確認・${g.food.category}・${basisOf(g.food)}`; cls = 'ok'; }
+    else if (g.similar && !g.matchPending){
+      const st = g.similar.status, has = ingKcal(g) != null;
+      stat = has ? 'AI 估算' : st === 'pending' || (g.nut && g.nut.similarKcal === 'loading') ? '熱量估算中…'
+        : st === 'ok' && g.amount == null ? '填上份量後，熱量由 AI 估算' : st === 'ok' && !unitOk(g) ? 'AI 估算' : m && m.matchType === 'free' ? '自己輸入，沒有熱量資料' : '沒有熱量資料';
+      cls = has ? 'est' : 'no';
+    }
     else if (m && m.matchType === 'free'){ stat = '自己輸入，沒有熱量資料'; cls = 'no'; }
     else if (g.matchPending){ stat = '查詢食物資料庫…'; cls = 'no'; }
     else { stat = '還沒對到食物資料庫，熱量是推估'; cls = 'no'; }
@@ -1023,12 +1082,13 @@
     if ((mode === 'ingredient' || mode === 'single') && !g) return;
     if (mode === 'dish' && !d) return;
     const free = q => `直接加入我輸入的「${q}」`;
-    const cfg = mode === 'ingredient' ? { title: '改食材', currentName: g.name, suggestions: [g.name] }
-      : mode === 'single' ? { title: '改菜名', currentName: g.name, suggestions: [g.name] }
+    const freeHint = '資料庫沒有的食物，熱量由 AI 估算';
+    const cfg = mode === 'ingredient' ? { title: '改食材', currentName: g.name, suggestions: [g.name], freeHint }
+      : mode === 'single' ? { title: '改菜名', currentName: g.name, suggestions: [g.name], freeHint }
       : mode === 'dish' ? { title: '改菜名', currentName: d.name, suggestions: [], freeLabel: q => `直接用我輸入的「${q}」`,
           freeHint: '只改菜名，食材和熱量不變', dbHint: '只改菜名，食材和熱量不變' }
-      : scope === 'add-ing' ? { title: '加一個食材', currentName: '', emptyCurrent: `加進 ${circled(d.no)} ${d.name}`, suggestions: [], confirmVerb: '加入', freeLabel: free }
-      : { title: '新增菜色', currentName: '', emptyCurrent: '照片上沒有標出的菜，在這裡找', suggestions: [], confirmVerb: '加入', freeLabel: free };
+      : scope === 'add-ing' ? { title: '加一個食材', currentName: '', emptyCurrent: `加進 ${circled(d.no)} ${d.name}`, suggestions: [], confirmVerb: '加入', freeLabel: free, freeHint }
+      : { title: '新增菜色', currentName: '', emptyCurrent: '照片上沒有標出的菜，在這裡找', suggestions: [], confirmVerb: '加入', freeLabel: free, freeHint };
     pickerOpen = true;
     meal.lastActionSeq = null;
     logEvent('picker_opened', { scope, ...(mode ? { renameScope: mode } : {}), ...(d ? { no: d.no } : {}), ...(g ? { name: g.name } : mode === 'dish' ? { name: d.name } : {}) });
@@ -1117,7 +1177,7 @@
   function setPicked(g, pick){ if (pick){ g.food = foodLite(pick.food); g.match = matchFrom(pick); g.matchTried = true; } }
   function addIngredient(d, name, amount, unit, via, by, extra, pick){
     const before = d.ingredients.map(ingText).join('、');
-    const g = { name, amount: amount != null ? amount : null, unit: amount != null && INGREDIENT_UNITS.includes(unit) ? unit : null, origin: 'user', addedBy: by, nut: null };
+    const g = { name, amount: amount != null ? amount : null, unit: amount != null && INGREDIENT_UNITS.includes(unit) ? unit : null, origin: 'user', addedBy: by, saidByUser: !pick, nut: null };
     if (g.amount != null && !g.unit) g.amount = null;
     setPicked(g, pick);
     d.ingredients.push(g);
@@ -1138,7 +1198,7 @@
     const amt = o.amount != null && INGREDIENT_UNITS.includes(o.unit) ? o.amount : null;
     const nd = { no, name: o.name, category, foodType, onPhoto: false, origin: 'user', x: null, y: null, addedBy: by,
       cooking: category === 'beverage' ? null : (COOKING.includes(o.cooking) ? o.cooking : null),
-      ingredients: [{ name: o.name, amount: amt, unit: amt != null ? o.unit : null, origin: 'user', addedBy: by, nut: null }],
+      ingredients: [{ name: o.name, amount: amt, unit: amt != null ? o.unit : null, origin: 'user', addedBy: by, saidByUser: !pick, nut: null }],
       leftover: null, leftoverGrams: null, sweetness: null,
       extras: { oil: blankExtra(), salt: blankExtra(), sugar: blankExtra() }, notes: [], draft: null };
     setPicked(nd.ingredients[0], pick);
@@ -1491,7 +1551,7 @@
             const g = d.ingredients.length === 1 ? d.ingredients[0] : null;
             if (g && g.name !== o.name){
               const fromIng = g.name, beforeIng = ingText(g);
-              g.name = o.name; g.food = null; g.match = null; g.matchTried = false; g.matchPending = false; g.nut = null;
+              g.name = o.name; g.food = null; g.match = null; g.matchTried = false; g.matchPending = false; g.nut = null; g.saidByUser = true;
               g.nutToken = (g.nutToken || 0) + 1;      // an answer for the old name is dropped
               touched.add(d);                           // re-match the database even if no correction is kept
               const ix = { ...extra, ingredientFrom: fromIng, ingredient: g.name };
@@ -1524,7 +1584,7 @@
             const before = d.ingredients.map(ingText).join('、');
             // 沒說新的量 → 保留舊食材的份量和單位（泡麵 1 份 → 烏龍麵 1 份）
             const said = o.amount != null && INGREDIENT_UNITS.includes(o.unit);
-            const g = { name: o.name, amount: said ? o.amount : old.amount, unit: said ? o.unit : old.unit, origin: 'user', addedBy: { aid: opAid, via }, nut: null };
+            const g = { name: o.name, amount: said ? o.amount : old.amount, unit: said ? o.unit : old.unit, origin: 'user', addedBy: { aid: opAid, via }, saidByUser: true, nut: null };
             if (g.amount == null) g.unit = null;
             d.ingredients.splice(i, 1, g);
             note(addCorrection(d, 'ingredient-replace', before, d.ingredients.map(ingText).join('、'), via,
@@ -1729,9 +1789,12 @@
         // (12/21 階段 4) 食物資料庫對應：matchType db / estimate / free（null = 沒對到，熱量是 AI 推估）、via auto / search / near / browse / free
         foodId: i.food ? i.food.id : null, foodName: i.food ? i.food.name : null, basisLabel: i.food ? basisOf(i.food) : null,
         matchType: i.match ? i.match.matchType : null, matchVia: i.match ? i.match.via : null, matchQuery: i.match ? i.match.query : null,
-        kcalSource: i.food ? (i.match && i.match.matchType === 'estimate' ? 'db-estimate' : 'db') : i.match && i.match.matchType === 'free' ? 'none' : 'ai-estimate',
+        kcalSource: i.food ? (i.match && i.match.matchType === 'estimate' ? 'db-estimate' : 'db') : i.nut && i.nut.source === 'similar' ? 'similar-estimate' : i.match && i.match.matchType === 'free' ? 'none' : 'ai-estimate',
         kcalAmount: i.nut && i.nut.kcalAmount != null ? i.nut.kcalAmount : null, kcalUnit: i.nut && i.nut.kcalUnit ? i.nut.kcalUnit : null,
         unitConv: i.nut && i.nut.unitConv ? i.nut.unitConv : null,
+        // (12/24) 相似食材（只給後台看；和上面的 foodId / foodName / matchType 分開）
+        ...(i.similar ? { similar: { status: i.similar.status, foodId: i.similar.foodId, foodName: i.similar.foodName,
+          ...(i.similar.reason ? { reason: i.similar.reason } : {}), ...(i.similar.latencyMs != null ? { latencyMs: i.similar.latencyMs } : {}) } } : {}),
         nutrition: i.nut && i.nut.status !== 'loading' ? i.nut : { status: 'failed' } })),
       sweetness: d.category === 'beverage' ? (d.sweetness || null) : null,
       leftover: d.leftover, leftoverText: leftoverText(d) || null, leftoverGrams: d.leftoverGrams, leftoverApplied: leftoverApplied(d),
