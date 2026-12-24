@@ -1,7 +1,7 @@
 {
  "A": {
   "group": "A",
-  "userActionCount": 8,
+  "userActionCount": 7,
   "dishCount": 2,
   "events": [
    "task_start|user|||",
@@ -16,6 +16,8 @@
    "ai_draft_displayed|ai|||",
    "next_pressed|user|||",
    "page_view|system|||",
+   "scenario_prompt_shown|system|||",
+   "scenario_answered|user|||",
    "item_selected|user|1||",
    "edit_opened|system|1||",
    "step_next|user|1|size|",
@@ -35,16 +37,12 @@
    "finish_pressed|user|||",
    "scenario_prompt_shown|system|||",
    "scenario_answered|user|||",
-   "scenario_prompt_shown|system|||",
-   "scenario_answered|user|||",
-   "scenario_prompt_shown|system|||",
-   "scenario_answered|user|||",
    "final_confirmed|user|||"
   ]
  },
  "B": {
   "group": "B",
-  "userActionCount": 7,
+  "userActionCount": 6,
   "dishCount": 2,
   "events": [
    "task_start|user|||",
@@ -59,16 +57,15 @@
    "ai_draft_displayed|ai|||",
    "next_pressed|user|||",
    "page_view|system|||",
+   "scenario_prompt_shown|system|||",
+   "scenario_answered|user|||",
    "item_selected|user|1||",
    "message_submitted|user|1||typed",
+   "homophone_check_skipped|system|1||typed",
    "ai_response_displayed|ai|||",
    "record_updated|system|1|size|",
    "finish_pressed|user|||",
    "confirmed|user|||",
-   "scenario_prompt_shown|system|||",
-   "scenario_answered|user|||",
-   "scenario_prompt_shown|system|||",
-   "scenario_answered|user|||",
    "scenario_prompt_shown|system|||",
    "scenario_answered|user|||",
    "final_confirmed|user|||"
@@ -76,7 +73,7 @@
  },
  "C": {
   "group": "C",
-  "userActionCount": 7,
+  "userActionCount": 6,
   "dishCount": 2,
   "events": [
    "task_start|user|||",
@@ -91,17 +88,16 @@
    "ai_draft_displayed|ai|||",
    "next_pressed|user|||",
    "page_view|system|||",
+   "scenario_prompt_shown|system|||",
+   "scenario_answered|user|||",
    "item_selected|user|1||",
    "message_submitted|user|1||typed",
+   "homophone_check_skipped|system|1||typed",
    "ai_response_displayed|ai|||",
    "record_updated|system|1|size|",
    "suggestion_shown|system|||",
    "finish_pressed|user|||",
    "confirmed|user|||",
-   "scenario_prompt_shown|system|||",
-   "scenario_answered|user|||",
-   "scenario_prompt_shown|system|||",
-   "scenario_answered|user|||",
    "scenario_prompt_shown|system|||",
    "scenario_answered|user|||",
    "final_confirmed|user|||"

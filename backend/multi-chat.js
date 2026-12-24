@@ -14,8 +14,12 @@
  *    record nor in anything the user said is removed; a new food / ingredient /
  *    new name must come from the user's own words.
  *  - Composite ratio (composite-dishes.js): numbers the user said → ratio op.
+ *  - (12/24) removeDish: only a dish the user added (userAdded) AND only when the
+ *    user's own words say to delete that dish (deleteTargets); never the AI's idea.
+ *  - (12/24) leftover: what the user's words say (multi-leftover.js) wins over the model's key.
  */
 const composite = require('./composite-dishes');
+const leftover = require('./multi-leftover');
 
 const MAX_QUESTIONS = 2;
 const MAX_MESSAGE_CHARS = 500;
@@ -24,7 +28,7 @@ const COOKING = ['炒', '炸', '蒸', '煮', '烤', '滷', '煎', '燉', '生食
 const COOKING_ALIAS = { 水煮: '煮', 燙: '煮', 汆燙: '煮', 川燙: '煮', 燒烤: '烤', 烘焙: '烤', 沙拉: '生食', 涼拌: '生食', 紅燒: '滷' };
 const UNITS = ['碗', '盤', '杯', '份', '個', '顆', '片', '隻', '條', '克', '匙'];
 const UNIT_ALIAS = { 塊: '個', 粒: '顆', 茶匙: '匙', 湯匙: '匙', 公克: '克', g: '克' };
-const LEFTOVER = ['none', 'some', 'half', 'lots'];
+const LEFTOVER = leftover.KEYS;
 const LEVELS = { salt: ['偏鹹', '偏淡'], sugar: ['偏甜', '不甜'], oil: ['偏油', '少油'] };
 const PLATE = ['比較大', '比較小'];
 const SWEETNESS = ['無糖', '微糖', '半糖', '全糖'];
@@ -34,14 +38,14 @@ const OFF_TOPIC_REPLY = '我只能協助記錄這一餐吃了什麼喔～請告�
 const SYSTEM_PROMPT = `你是飲食紀錄的修正助手。使用者正在修正一份 AI 草稿（一餐的菜色清單）。只根據使用者說的話更新紀錄。
 繁體中文、口語、簡短（最多 2 行）。只回 JSON。
 
-紀錄每道菜的欄位：name 菜名、ingredients 食材（最多 3 樣，每樣有自己的量＋單位，例如「玉米 1 根、青豆 1 份」）、cooking 烹調、sweetness 飲料甜度（無糖／微糖／半糖／全糖）、leftover 剩多少、oil/salt/sugar 油鹽糖、plate 盤子大小、notes 備註。
+紀錄每道菜的欄位：name 菜名、ingredients 食材（最多 3 樣，每樣有自己的量＋單位，例如「玉米 1 根、青豆 1 份」）、cooking 烹調、sweetness 飲料甜度（無糖／微糖／半糖／全糖）、leftover 吃了多少、oil/salt/sugar 油鹽糖、plate 盤子大小、notes 備註。
 
 規則：
 1. 只做使用者明確說的修改。沒提到的欄位不要動。
 2. 不能自己猜數字：使用者沒說數字，就不要填數字。「很鹹」只記 level 偏鹹，不能換成「鹽 1 匙」；「吃很多」不能變成 2 份。
 3. 不能主動提示答案：不要主動問或說出使用者沒提過的食物（例如不能問「這道菜下面是不是還有東西」「裡面有沒有包東西」）。追問只能問使用者自己提到但不清楚的事。
 4. 隱藏食物：使用者說某道菜「裡面包／夾／裡面有」某食物 → addIngredient 到那道菜（例如「飯糰裡包玉米」→ 飯糰加食材玉米；可以 rename 成使用者說的組合名稱，但只有使用者說出名稱時）。在某道菜「下面／旁邊／另外」的食物 → addDish 新的一道菜。
-5. 剩多少：「剩一些」some、「剩一半／吃一半」half、「剩很多」lots、「全吃完」none → leftover。吃之前的量（盤上本來有多少）才改食材的量（ingredientAmount）。
+5. 吃了多少 → leftover：「全部吃完／全吃完」none、「吃了大部分／剩一些／剩一點」some、「吃了一半／剩一半」half、「只吃一點／只吃一點點／只吃幾口／剩很多」lots。注意：「剩一點」是 some，「只吃一點」是 lots。「沒有全部吃完」不是 none，也沒有說吃了多少：不要填 leftover。回覆時用「全部吃完、吃了大部分、吃了一半、只吃一點」這四種說法。吃之前的量（盤上本來有多少）才改食材的量（ingredientAmount）。
 6. 量：每個食材各自的量用 ingredientAmount（例如「青豆 2 份」）。只有一個食材的菜（例如玉米），說整道菜的量（「玉米兩根」）就改那個食材。食材的單位只能用：克 份 個 片 顆 碗 杯 隻 條。烹調只能用：炒 炸 蒸 煮 烤 滷 煎 燉 生食。
 7. 盤子／碗的大小（「盤子比較大」）→ plate：比較大／比較小，不要改量。
 8. 組合菜比例：使用者說「2:1:1」之類的數字比例時，照順序放 ratio（不要自己算）；沒有數字就不要填。
@@ -50,6 +54,8 @@ const SYSTEM_PROMPT = `你是飲食紀錄的修正助手。使用者正在修正
 11. 換食材：「玉米改成青豆」「不是玉米是青豆」→ replaceIngredient（拿掉玉米、加上青豆），不要只加上新的。「沒有玉米」「拿掉玉米」→ removeIngredient。
 12. 「沒有了」「沒了」「好了」「完成」「就這樣」是「沒有要再修改了」，不是「吃完了」：不要改 leftover，ops 空的。只有使用者說「吃完」「吃光」「都吃了」才是 leftover none。
 13. 使用者可能中英混合（corn＝玉米、pea＝青豆、soup＝湯、ingredients＝食材…），要聽得懂。只是在確認紀錄裡已經有的東西（例如「玉米炒青豆的 ingredients 有 corn 及青豆」）時，ops 空的，reply 說「食材是玉米、青豆，不用改」這樣一句；corn＝玉米，不要重複加。
+
+14. 刪除整道菜：只有標「使用者補充」的菜可以刪，而且要使用者明確說「刪掉／刪除／拿掉／移除」那道菜（例如「刪掉剛剛加的湯」）→ removeDish。使用者沒說刪就不能刪，也不要問要不要刪。沒標「使用者補充」的菜（AI 辨識的）不能刪：ops 不放 removeDish。「換成」是 rename 或 replaceIngredient，不是刪掉再新增。
 
 ops 格式（no＝菜的編號）：
 {"op":"rename","no":1,"name":"…"}
@@ -64,6 +70,7 @@ ops 格式（no＝菜的編號）：
 {"op":"removeIngredient","no":1,"name":"玉米"}
 {"op":"ratio","no":1,"ratio":[2,1,1]}
 {"op":"addDish","name":"布丁","category":"food","amount":1,"unit":"個","cooking":null}
+{"op":"removeDish","no":7}   （只有使用者補充的菜、使用者說了要刪才用）
 {"op":"plate","no":1,"plate":"比較大"}
 {"op":"sweetness","no":6,"sweetness":"微糖"}   （只有飲料，使用者說了甜度才用）
 {"op":"note","no":1,"note":"…"}
@@ -71,8 +78,8 @@ ops 格式（no＝菜的編號）：
 輸出：{"reply":"一句確認","ops":[],"question":null,"offTopic":false,"suggestions":[]}`;
 
 const AID2_PROMPT = `模式：語音打字輸入（不追問）。question 一律 null，suggestions 一律空的。聽不懂就 ops 空的、reply 說「沒有聽懂，請再說一次」（不要舉例）。reply 只用一句話說填了什麼。`;
-const AID3_PROMPT = `模式：對話。使用者的話不清楚時，可以用 question 問「一個」具體問題（只能問使用者自己提到的東西；例如「你說的玉米是第 2 道嗎？」「大約剩多少呢？」），這時 ops 只放確定的部分。不要問使用者沒提到的食物。`;
-const SUGGEST_PROMPT = `另外給 suggestions：最多 3 個使用者接下來可能想說的短句（每個 ≤ 10 字），只能用目前紀錄裡已有的菜名／食材，或一般說法（剩一些、比較鹹、是炒的、沒有了）。不能出現紀錄裡沒有的食物，不能有數字。`;
+const AID3_PROMPT = `模式：對話。使用者的話不清楚時，可以用 question 問「一個」具體問題（只能問使用者自己提到的東西；例如「你說的玉米是第 2 道嗎？」「這道菜吃了多少呢？」），這時 ops 只放確定的部分。不要問使用者沒提到的食物。`;
+const SUGGEST_PROMPT = `另外給 suggestions：最多 3 個使用者接下來可能想說的短句（每個 ≤ 10 字），只能用目前紀錄裡已有的菜名／食材，或一般說法（吃了大部分、吃了一半、只吃一點、比較鹹、是炒的、沒有了）。不能出現紀錄裡沒有的食物，不能有數字。`;
 
 /* ---------- numbers the user said ---------- */
 const CN = { 零: 0, 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
@@ -175,7 +182,7 @@ function parseRequest(b){
     leftover: LEFTOVER.includes(d.leftover) ? d.leftover : null,
     salt: typeof d.salt === 'string' ? d.salt.slice(0, 20) : '', sugar: typeof d.sugar === 'string' ? d.sugar.slice(0, 20) : '',
     oil: typeof d.oil === 'string' ? d.oil.slice(0, 20) : '', sweetness: SWEETNESS.includes(d.sweetness) ? d.sweetness : '', plate: typeof d.plate === 'string' ? d.plate.slice(0, 6) : '',
-    onPhoto: d.onPhoto !== false
+    onPhoto: d.onPhoto !== false, userAdded: d.userAdded === true
   })).filter(d => Number.isInteger(d.no) && d.no > 0 && d.name);
   const history = (Array.isArray(b.history) ? b.history : []).slice(-12)
     .filter(h => h && (h.role === 'user' || h.role === 'assistant') && typeof h.content === 'string')
@@ -185,16 +192,15 @@ function parseRequest(b){
   const selected = Number.isInteger(b.selected) && dishes.some(d => d.no === b.selected) ? b.selected : null;
   return { aid, message, dishes, history, askedCount, selected, noDoneIntent: b.noDoneIntent === true };
 }
-const LEFT_TEXT = { none: '全吃完', some: '剩一些', half: '剩一半', lots: '剩很多' };
 function describe(d){
   const ings = d.ingredients.map((n, i) => (d.ingAmounts && d.ingAmounts[i] ? `${n} ${d.ingAmounts[i]}` : `${n}（量未填）`));
   const parts = [`第 ${d.no} 道：${d.name}`, `食材 ${ings.join('、') || '—'}`];
   if (d.category !== 'beverage') parts.push(`烹調 ${d.cooking || '—'}`);
   else parts.push(`甜度 ${d.sweetness || '未填'}`);
-  if (d.leftover) parts.push(LEFT_TEXT[d.leftover]);
+  if (d.leftover) parts.push(leftover.labelOf(d.leftover));
   ['oil', 'salt', 'sugar'].forEach(k => { if (d[k]) parts.push(`${{ oil: '油', salt: '鹽', sugar: '糖' }[k]} ${d[k]}`); });
   if (d.plate) parts.push(`盤子${d.plate}`);
-  if (!d.onPhoto) parts.push('（使用者補充）');
+  if (!d.onPhoto) parts.push(d.userAdded ? '（使用者補充，可以刪除）' : '（使用者補充）');
   return parts.join('，');
 }
 function buildMessages(req){
@@ -209,6 +215,114 @@ function buildMessages(req){
     { role: 'user', content: req.message }
   ];
 }
+
+/* ---------- (12/24) which dish the user's words are about ---------- */
+const clausesOf = t => clean(t).split(/[，,。；;！!？?]|然後|但是|可是/).filter(Boolean);
+const CIRCLED = n => (n >= 1 && n <= 20 ? String.fromCharCode(0x245F + n) : null);
+/** Dishes named in the text (longest name first, so 「甲乙湯」 is not also 「湯」) or by number. masked = the text without them. */
+function mentions(text, dishes){
+  let masked = clean(text);
+  const names = [...new Set(dishes.map(d => clean(d.name)))].filter(Boolean).sort((a, b) => b.length - a.length);
+  const groups = [];          // [[dishes with this name], …]
+  names.forEach(n => {
+    if (!masked.includes(n)) return;
+    groups.push(dishes.filter(d => clean(d.name) === n));
+    masked = masked.split(n).join('＿');
+  });
+  const numbers = [];
+  dishes.forEach(d => { const c = CIRCLED(d.no); if (c && masked.includes(c)){ numbers.push(d); masked = masked.split(c).join('＿'); } });
+  masked = normDigits(masked).replace(/第?([\d]+|[一二兩三四五六七八九十]{1,3})(道菜?|號)|第([\d]+|[一二兩三四五六七八九十]{1,3})個?/g, (m, a, b, c) => {
+    const v = a || c; const n = /\d/.test(v) ? Number(v) : cnNumber(v);
+    if (!/^第|號$/.test(m)) return m;                    // 「兩道」 is a count, not a dish number
+    const d = dishes.find(x => x.no === n);
+    if (!d) return m;
+    numbers.push(d); return '＿';
+  });
+  return { groups, numbers, masked, any: groups.length > 0 || numbers.length > 0 };
+}
+/** What the user says about how much of dish d was eaten: a key, 'not-all', or null (not said / not clear which dish). */
+function leftoverSaid(d, req){
+  // one piece per dish mention: 「甲剩一點乙只吃一點」 (voice has no commas)
+  const names = [...new Set(req.dishes.map(x => clean(x.name)))].filter(Boolean).sort((a, b) => b.length - a.length);
+  const cut = names.length ? new RegExp(`(${names.map(escRe).join('|')})`) : null;
+  const items = [];
+  let about = null;
+  clausesOf(req.message).forEach(c => {
+    (cut ? c.split(cut) : [c]).filter(Boolean).forEach(piece => {
+      const m = mentions(piece, req.dishes);
+      if (m.any) about = [...m.groups.flat(), ...m.numbers].map(x => x.no);
+      const key = leftover.parse(piece);
+      if (key) items.push({ key, about });
+    });
+  });
+  const own = items.some(i => i.about) ? items.filter(i => i.about && i.about.includes(d.no)) : items;
+  const keys = [...new Set(own.map(i => i.key))];
+  const real = keys.filter(k => k !== 'not-all');
+  if (real.length === 1) return real[0];
+  return !real.length && keys.length ? 'not-all' : null;
+}
+const DEL_WORD = '刪除|刪掉|刪去|刪|移除|拿掉|去掉|清掉|取消|delete|remove';
+const DEL_RE = new RegExp(DEL_WORD, 'i');
+const DEL_NEG_RE = new RegExp(`(不要(?!了)|不用|不必|不能|不想|別|沒有要|沒要|先不)[^，,。；;]{0,12}(${DEL_WORD})`, 'i');
+const ADDED_RE = /剛剛|剛才|方才|新加|新增|補充|加的|最後/;
+const DEL_FILLER = new RegExp(`${DEL_WORD}|剛剛|剛才|方才|剛|新增|補充|最後|幫我|麻煩|可以|東西|食物|全部|所有|之前|[那這一兩][碗盤杯份個顆片隻條]|[請把將我要想那這一二兩三道個項樣菜的了掉吧啦嗎它新加多上去進來自己也就都整給＿]`, 'gi');
+// 「刪掉湯的份量」 / 「拿掉湯裡的玉米」: not the whole dish
+const PART_WORDS = /份量|數量|的量|備註|烹調|做法|甜度|鹽|糖|油|裡|食材/;
+/**
+ * The dishes the user's own words ask to delete: { nos: Set of user-added dish numbers, aiDish: an AI-recognized dish was asked for, asked }.
+ * By name, by number, 「剛剛加的（湯）」 (the newest one that fits), 「全部加的」, or 「刪掉」 alone = the selected dish.
+ */
+function deleteTargets(req){
+  const users = req.dishes.filter(d => d.userAdded);
+  const nos = new Set();
+  let aiDish = false, asked = false, prev = '';
+  const newest = list => list.reduce((a, b) => (!a || b.no > a.no ? b : a), null);
+  const take = d => { if (!d) return; if (d.userAdded) nos.add(d.no); else aiDish = true; };
+  clausesOf(req.message).forEach(c => {
+    if (!DEL_RE.test(c) || DEL_NEG_RE.test(c)){ prev = c; return; }
+    const recent = ADDED_RE.test(c);
+    let m = mentions(c, req.dishes);
+    let rest = m.masked.replace(DEL_FILLER, '');
+    // 「剛剛那個湯，刪掉」: the dish is in the clause before
+    if (!m.any && !rest && !recent && prev){ const pm = mentions(prev, req.dishes); if (pm.any){ m = pm; rest = ''; } }
+    prev = c;
+    if (PART_WORDS.test(m.masked)) return;
+    const hasOther = d => d.ingredients.some(i => clean(i) !== clean(d.name) && m.masked.includes(clean(i)));
+    if (m.any){
+      asked = true;
+      m.numbers.forEach(take);
+      m.groups.forEach(g => {
+        const u = g.filter(d => d.userAdded);
+        if (g.some(hasOther)) return;
+        if (!u.length){ if (!m.numbers.length) aiDish = true; return; }
+        if (m.numbers.length) return;                                  // the number already says which one
+        if (u.length === g.length && u.length === 1) take(u[0]);
+        else if (u.some(d => d.no === req.selected)) take(u.find(d => d.no === req.selected));
+        else if (recent) take(newest(u));                              // same name twice and nothing says which: not deleted
+      });
+      return;
+    }
+    if (recent){
+      asked = true;
+      if (!rest){ if (/全部|所有|都/.test(c)) users.forEach(take); else take(newest(users)); return; }
+      take(newest(users.filter(d => clean(d.name).includes(rest))));   // 「剛剛加的湯」 → 甲乙湯
+      return;
+    }
+    if (!rest){
+      if (!c.replace(/取消/g, '').match(DEL_RE)) return;                // 「取消」 alone: not a request to delete a dish
+      asked = true;
+      take(req.dishes.find(d => d.no === req.selected));
+      return;
+    }
+    const like = req.dishes.filter(d => clean(d.name).includes(rest));
+    asked = true;
+    if (like.length === 1) take(like[0]);
+  });
+  return { nos, aiDish, asked };
+}
+const AI_DISH_NOTICE = 'AI 辨識的菜不能刪除，只能刪除您自己新增的菜。';
+const WHICH_DELETE_NOTICE = '沒有聽懂要刪除哪一道，請說出您新增的那道菜名。';
+const HOW_MUCH_NOTICE = '請說大約吃了多少，例如：吃了一半。';
 
 /* ---------- validation ---------- */
 const str = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, '').trim().slice(0, max) : '');
@@ -231,6 +345,9 @@ function validate(parsed, req, foodNames = []){
   }
   const ops = [];
   const dropped = [];
+  const del = deleteTargets(req);
+  let badDelete = false;        // a delete that is not allowed / not clear
+  let askHowMuch = null;        // 「沒有全部吃完」: how much is not said
   let whichIngredient = null;   // a whole-dish amount for a dish with several ingredients
   const num = (v, opName) => {
     if (v == null) return null;
@@ -271,9 +388,17 @@ function validate(parsed, req, foodNames = []){
       }
       case 'leftover':
         if (d && LEFTOVER.includes(o.leftover)){
-          if (o.leftover === 'none' && !ATE_ALL_RE.test(req.message)){ dropped.push({ op: 'leftover', reason: 'not-ate-all', value: 'none' }); break; }
-          ops.push({ op: 'leftover', no: d.no, leftover: o.leftover });
+          // (12/24) the user's own words decide (「剩一點」 some, 「只吃一點」 lots); 「沒有全部吃完」 says no amount → not filled in
+          const said = leftoverSaid(d, req);
+          if (said === 'not-all'){ dropped.push({ op: 'leftover', reason: 'how-much-not-said', value: o.leftover }); askHowMuch = askHowMuch || d; break; }
+          const value = said || o.leftover;
+          if (value === 'none' && !said && !ATE_ALL_RE.test(req.message)){ dropped.push({ op: 'leftover', reason: 'not-ate-all', value: 'none' }); break; }
+          ops.push({ op: 'leftover', no: d.no, leftover: value });
         }
+        break;
+      case 'removeDish':
+        if (d && d.userAdded && del.nos.has(d.no)){ if (!ops.some(x => x.op === 'removeDish' && x.no === d.no)) ops.push({ op: 'removeDish', no: d.no }); }
+        else { dropped.push({ op: 'removeDish', reason: d && !d.userAdded ? 'ai-dish' : 'not-said', ...(d ? { name: d.name } : {}) }); badDelete = true; }
         break;
       case 'level':
         if (d && LEVELS[o.field] && LEVELS[o.field].includes(o.level)) ops.push({ op: 'level', no: d.no, field: o.field, level: o.level });
@@ -314,6 +439,8 @@ function validate(parsed, req, foodNames = []){
         if (!host){ const hs = req.dishes.filter(x => x.ingredients.includes(name)); host = hs.length === 1 ? hs[0] : null; }
         if (!host) break;
         if (!clean(req.message).includes(clean(name))){ dropped.push({ op: 'removeIngredient', reason: 'not-said', name }); break; }
+        // 「刪掉湯」 (a dish the user added, its only ingredient is itself) = the whole dish
+        if (del.nos.has(host.no) && host.ingredients.length === 1){ if (!ops.some(x => x.op === 'removeDish' && x.no === host.no)) ops.push({ op: 'removeDish', no: host.no }); break; }
         ops.push({ op: 'removeIngredient', no: host.no, name });
         break;
       }
@@ -365,23 +492,33 @@ function validate(parsed, req, foodNames = []){
   const canAsk = req.aid === 3 && req.askedCount < MAX_QUESTIONS;
   // one question at most, and only in Aid 3 while questions remain; a question hidden in reply counts as the question
   const firstQ = t => sentences(t).find(isQuestion) || '';
-  let replyParts = sentences(dropLeakySentences(str(p.reply, 200), allowed, foodNames, req.message))
+  let replyParts = sentences(dropLeakySentences(leftover.modernize(str(p.reply, 200)), allowed, foodNames, req.message))
     .filter(s => !/熱量|kcal|大卡|蛋白質|脂肪|醣|碳水|鈉|已存檔|記錄完成|記錄好了/.test(s));
-  let question = canAsk ? firstQ(dropLeakySentences(str(p.question, 120), allowed, foodNames, req.message)) : '';
+  let question = canAsk ? firstQ(dropLeakySentences(leftover.modernize(str(p.question, 120)), allowed, foodNames, req.message)) : '';
   if (canAsk && !question) question = replyParts.find(isQuestion) || '';
   if (canAsk && !question && whichIngredient && !opsNoRatio.length) question = `${whichIngredient.name}的${whichIngredient.ingredients.join('、')}，要改哪一個的量呢？`;
   if (canAsk && !question && ratioAsk && !opsNoRatio.length) question = `${ratioAsk.name}的${parts.join('、')}大約是幾比幾呢？（例如 2:1:1）`;
+  if (canAsk && !question && askHowMuch && !opsNoRatio.length) question = `${askHowMuch.name}大約吃了多少呢？`;
+  // (12/24) a delete that was not done: never let the reply say it was
+  const removed = opsNoRatio.some(o => o.op === 'removeDish');
+  let notice = null;
+  if (badDelete) notice = del.aiDish ? AI_DISH_NOTICE : del.asked && !removed ? WHICH_DELETE_NOTICE : null;   // null: the user never asked, the model's own idea
+  else if (del.aiDish && !opsNoRatio.length) notice = AI_DISH_NOTICE;
+  if (!notice && askHowMuch && !question && !opsNoRatio.some(o => o.op === 'leftover')) notice = HOW_MUCH_NOTICE;
+  if (badDelete || (notice && !removed)) replyParts = replyParts.filter(s => !/刪|移除|拿掉/.test(s));
+  if (notice && !opsNoRatio.length){ replyParts = []; if (notice !== HOW_MUCH_NOTICE) question = ''; }
   replyParts = replyParts.filter(s => !isQuestion(s));
   let reply = replyParts.join('').trim();
   if (!question && whichIngredient && !opsNoRatio.length) reply = `請說是哪個食材要改（${whichIngredient.ingredients.join('、')}）。`;
+  if (notice) reply = reply ? `${reply}\n${notice}` : notice;
   question = question.trim();
   if (question) reply = reply ? `${reply}\n${question}` : question;
   const suggestions = (req.aid === 3 && Array.isArray(p.suggestions) ? p.suggestions : [])
-    .map(s => str(s, 20)).filter(s => s && s.length <= 10 && !/\d|[一二兩三四五六七八九十]\s*[碗盤杯份個顆片隻條匙克]/.test(s)
+    .map(s => leftover.modernize(str(s, 20))).filter(s => s && !DEL_RE.test(s) && s.length <= 10 && !/\d|[一二兩三四五六七八九十]\s*[碗盤杯份個顆片隻條匙克]/.test(s)
       && !leakedFoods(s, allowed, foodNames).length && !hintsIn(s, '') && !isQuestion(s) && !/熱量|kcal|健康|營養/.test(s))
     .filter((s, i, a) => a.indexOf(s) === i).slice(0, 3);
   // dedupe: a replaced / removed ingredient is not also added or changed in the same answer
-  return { reply, ops: opsNoRatio, question: question || null, isClarification: !!question, suggestions, offTopic: false, dropped };
+  return { reply, ops: opsNoRatio, question: question || null, isClarification: !!question, suggestions, offTopic: false, dropped, ...(notice ? { notice } : {}) };
 }
 
 async function chat(body, askAI, { foodNames = [], model = null } = {}){
@@ -395,4 +532,4 @@ async function chat(body, askAI, { foodNames = [], model = null } = {}){
   return { httpStatus: 200, ...validate(parsed, req, foodNames), model };
 }
 
-module.exports = { isDoneIntent, sameFood, replacedIn, chat, parseRequest, buildMessages, validate, numbersIn, quantitiesIn, said, saidWithUnit, hintsIn, isQuestion, leakedFoods, COOKING, UNITS, MAX_QUESTIONS, OFF_TOPIC_REPLY };
+module.exports = { deleteTargets, leftoverSaid, AI_DISH_NOTICE, isDoneIntent, sameFood, replacedIn, chat, parseRequest, buildMessages, validate, numbersIn, quantitiesIn, said, saidWithUnit, hintsIn, isQuestion, leakedFoods, COOKING, UNITS, MAX_QUESTIONS, OFF_TOPIC_REPLY };

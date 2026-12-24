@@ -44,7 +44,7 @@ multiFoods._setFoods([
 ]);
 
 const BASE = process.argv[2] || 'http://localhost:5600';
-const OUT = process.argv[3] || path.join(__dirname, '..', 'docs', 'multi-screenshots-1221');
+const OUT = process.argv[3] || path.join(__dirname, '..', 'docs', 'multi-screenshots-1224');
 fs.mkdirSync(OUT, { recursive: true });
 
 let fixer = null;
