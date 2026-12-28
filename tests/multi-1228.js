@@ -23,7 +23,8 @@ const parse = csv => { const [h, ...rows] = csv.replace(/^\ufeff/, '').trim().sp
 const corrRows = r => parse(records.toCorrectionsCsv([r]));
 const dishRows = r => parse(records.toDishCsv([r]));
 
-async function open(browser, { aid, state = {} }){
+async function open(browser, { aid, state = {}, draft }){
+  const DR = { ...DRAFT, ...(draft || {}) };
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const page = await ctx.newPage(); page.setDefaultTimeout(10000);
   const errors = [], uploads = [], calls = [];
@@ -37,8 +38,8 @@ async function open(browser, { aid, state = {} }){
     calls.push(u.pathname);
     const lim = state.limited && state.limited.includes(u.pathname) ? { limited: true } : {};
     switch (u.pathname){
-      case '/api/multi/detect': return json({ model: 'mock', latencyMs: 1, raw: '{}', dishes: body.positions.map(p => ({ no: p.no, name: DRAFT[p.no][0], category: 'food', foodType: 'other', cooking: null,
-        ingredients: DRAFT[p.no][1].map(([name, amount, unit]) => ({ name, amount, unit })) })) });
+      case '/api/multi/detect': return json({ model: 'mock', latencyMs: 1, raw: '{}', dishes: body.positions.map(p => ({ no: p.no, name: DR[p.no][0], category: 'food', foodType: 'other', cooking: null,
+        ingredients: DR[p.no][1].map(([name, amount, unit]) => ({ name, amount, unit })) })) });
       case '/api/foods/search': return json({ ...multiFoods.search(u.searchParams.get('q') || ''), ...lim });
       case '/api/foods/match': if (state.matchDelay) await state.matchDelay; return json({ exact: multiFoods.exact(body.names), ...lim });
       case '/api/foods/categories': return json(multiFoods.categories());
@@ -151,6 +152,41 @@ const SCENARIOS = {
       ['200', '70', '200', '200', '200', '200', '草稿：完整；最終：完整；草稿第 1 個食材沒有對到資料庫，用單位換算表；最終第 1 個食材沒有對到資料庫，用單位換算表'],
       ['', '', '150', '150', '', '150', '草稿：沒有草稿（使用者新增的菜）；最終：完整；最終第 1 個食材用相似食材的重量換算'],
       ['', '', '', '', '', '', '草稿：沒有草稿（使用者新增的菜）；最終：有食材換算不了']]);
+    return t;
+  },
+  /* 個／片／顆 on a food whose own unit is another one: same number, but the status says so (draft / final, which ingredient) */
+  async otherUnit(b){
+    const t = await open(b, { aid: 2, draft: { 1: ['乾坤', [['庚辰', 50, '克'], ['甲乙飯', 2, '個']]], 2: ['甲乙飯', [['甲乙飯', 1, '片']]], 3: ['戊寅', [['戊寅', 2, '顆']]] },
+      state: { similar: { status: 'ok', food: { id: 'f1', name: '甲乙飯', unit: '碗', refWeightG: 180 } } } });
+    await t.say([{ op: 'ingredientAmount', no: 2, name: '甲乙飯', amount: 1, unit: '碗' }]);              // final: its own unit again
+    await t.say([{ op: 'ingredientAmount', no: 3, name: '戊寅', amount: 2, unit: '個' }]);
+    await t.say([{ op: 'addDish', name: '子丑寅', category: 'food', amount: 1, unit: '顆' }]);           // a similar food of another unit
+    await t.page.waitForFunction(() => { const g = window.__multi.dishes[6].ingredients[0]; return g.nut && g.nut.source === 'similar'; });
+    const d = dishRows(await t.save()), W = '用資料庫其他單位的參考重量換算，可能偏高';
+    assert.deepStrictEqual([0, 1, 2, 5, 6].map(i => [d[i].draftGrams, d[i].finalGrams, d[i].gramsStatus]), [
+      ['410', '410', `草稿：完整；最終：完整；草稿第 2 個食材${W}；最終第 2 個食材${W}`],
+      ['180', '180', `草稿：完整；最終：完整；草稿第 1 個食材${W}`],
+      ['100', '100', `草稿：完整；最終：完整；草稿第 1 個食材${W}`],
+      ['200', '200', '草稿：完整；最終：完整；草稿第 1 個食材沒有對到資料庫，用單位換算表；最終第 1 個食材沒有對到資料庫，用單位換算表'],
+      ['', '180', `草稿：沒有草稿（使用者新增的菜）；最終：完整；最終第 1 個食材用相似食材的重量換算；最終第 1 個食材${W}`]]);
+    return t;
+  },
+  /* 點選: a one-ingredient dish 「改菜名」 to the name it already has → one ingredient row when the ingredient changed (as 語音打字 does), none when it is only confirmed */
+  async sameDishName(b){
+    const draft = { 1: ['招牌菜', [['己卯', 1, '碗']]], 2: ['庚辰', [['庚辰', 80, '克']]] };
+    const t = await open(b, { aid: 1, draft });
+    await t.marker(1); await t.pick('[data-act="rename-dish"]', '招牌菜');
+    await t.marker(2); await t.pick('[data-act="rename-dish"]', '庚辰');
+    await t.marker(1); await t.pick('[data-act="rename-dish"]', '招牌菜');                                // again: only confirmed
+    const u = await open(b, { aid: 2, draft });
+    await u.say([{ op: 'rename', no: 1, name: '招牌菜' }]);
+    const r = await t.save(), v = await u.save();
+    const row = x => [x.dishNo, x.field, x.from, x.to, x.renameScope, x.ingredientFrom, x.ingredient, x.systemAuto, x.infoType, x.biasType, x.table4InfoType, x.needsHiddenCheck];
+    assert.deepStrictEqual(corrRows(r).map(row), [['1', 'ingredient-rename', '己卯 1 碗', '招牌菜 1 碗', 'ingredient', '己卯', '招牌菜', '0', '菜名', '食材', '菜名', '0']]);
+    assert.deepStrictEqual(corrRows(v).map(row), corrRows(r).map(row), 'the same row as 語音打字');
+    assert.deepStrictEqual(dishRows(r).slice(0, 2).map(x => [x.correctionCount, x.userCorrectionCount]), [['1', '1'], ['0', '0']]);
+    assert.strictEqual(r.events.filter(e => e.event === 'food_picked').length, 3);
+    t.errors.push(...u.errors); await u.ctx.close();
     return t;
   },
   /* 「相似項目」 picked in the search screen = a similar food's weight; an ingredient renamed while its calories are on the way: no error;

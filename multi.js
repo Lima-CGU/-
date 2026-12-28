@@ -345,7 +345,8 @@
     const similar = similarFood(g), f = g.food || similar;
     const own = !!f && !GRAM_LIKE.includes(g.unit) && ((PK && PK.unitsFor(f)) || []).includes(g.unit);
     const u = own ? (refOf(f) ? { grams: g.amount * refOf(f), conv: 'refWeight' } : null) : unitGrams(g.unit, g.amount, f);
-    return u ? { grams: round1(u.grams), basis: u.conv === 'refWeight' && (similar || (g.match && g.match.matchType === 'estimate')) ? 'similar' : u.conv } : null;
+    // otherUnit：選的是個／片／顆，資料庫食物是別的單位（一份、一碗的重量）→ 可能偏高，後台註明；數字不變
+    return u ? { grams: round1(u.grams), ...(!own && u.conv === 'refWeight' ? { otherUnit: true } : {}), basis: u.conv === 'refWeight' && (similar || (g.match && g.match.matchType === 'estimate')) ? 'similar' : u.conv } : null;
   }
   // one ingredient that cannot be converted → no total for the dish
   const sumAll = list => (list.length && list.every(v => v != null) ? round1(list.reduce((a, b) => a + b, 0)) : null);
@@ -362,7 +363,7 @@
       if (m.limited) c.matchLimited = true;
       copy.ingredients.forEach(g => { g.food = PK ? foodLite(PK.pickPreferred(m.exact[g.name] || [])) : null; });
       c.ingredients = copy.ingredients.map(g => { const w = ingGrams(g);
-        return { name: g.name, amount: g.amount, unit: g.unit, foodId: g.food ? g.food.id : null, foodName: g.food ? g.food.name : null, grams: w ? w.grams : null, basis: w ? w.basis : null, kcal: null }; });
+        return { name: g.name, amount: g.amount, unit: g.unit, foodId: g.food ? g.food.id : null, foodName: g.food ? g.food.name : null, grams: w ? w.grams : null, basis: w ? w.basis : null, ...(w && w.otherUnit ? { otherUnit: true } : {}), kcal: null }; });
       const grams = c.ingredients.map(i => i.grams);
       c.grams = sumAll(grams); c.status = gramsState(grams);
       let failed = false;
@@ -1229,7 +1230,10 @@
       const unitBad = g.unit != null && !unitOk(g);
       if (single) d.name = name;                       // 單一食物的菜：改菜名 = 菜名和食材一起改
       const extra = { ingredientFrom: c.name, ingredient: name, renameScope, ...mx };
-      if (single) addCorrection(d, 'name', beforeDish, d.name, via, extra);
+      // 菜名本來就是這個名稱、只有食材變了 → 記食材那一列（和語音打字、對話同一規則）；食材也沒變（只是確認）→ 不記
+      if (single && beforeDish === name){
+        if (name !== c.name) addCorrection(d, 'ingredient-rename', beforeIng, ingText(g), via, { ...extra, renameScope: 'ingredient' });
+      } else if (single) addCorrection(d, 'name', beforeDish, d.name, via, extra);
       else {
         addCorrection(d, 'ingredient-rename', beforeIng, ingText(g), via, extra);
         followDishName(d, c.name, name, via);          // 改食材：菜名裡有舊食材名就一起換（菜名修正不帶食材的資料庫比對資訊）
@@ -1885,7 +1889,7 @@
       plate: d.plate || null, ratio: d.ratio || null, ratioParts: d.ratioParts || null,
       amount: null, unit: null, amountText: amountText(d), cooking: d.cooking,
       ingredients: d.ingredients.map((i, k) => ({ name: i.name, amount: i.amount, unit: i.unit, origin: i.origin,
-        grams: w.list[k] ? w.list[k].grams : null, gramsBasis: w.list[k] ? w.list[k].basis : null, ...(i.matchNote ? { matchNote: i.matchNote } : {}),
+        grams: w.list[k] ? w.list[k].grams : null, gramsBasis: w.list[k] ? w.list[k].basis : null, ...(w.list[k] && w.list[k].otherUnit ? { gramsOtherUnit: true } : {}), ...(i.matchNote ? { matchNote: i.matchNote } : {}),
         ...(i.addedBy ? { addedBy: i.addedBy } : {}), kcal: ingKcal(i) != null ? Math.round(ingKcal(i)) : null,
         // (12/21 階段 4) 食物資料庫對應：matchType db / estimate / free（null = 沒對到，熱量是 AI 推估）、via auto / search / near / browse / free
         foodId: i.food ? i.food.id : null, foodName: i.food ? i.food.name : null, basisLabel: i.food ? basisOf(i.food) : null,

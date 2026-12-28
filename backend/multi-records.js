@@ -189,6 +189,7 @@ const DISH_HEAD = [...BASE_HEAD, 'savedAt', 'mealEditSec', 'mealTotalSec', 'aidS
   'draftGrams', 'draftKcal', 'finalGrams', 'finalEatenGrams', 'draftIngredientGrams', 'finalIngredientGrams', 'gramsStatus'];
 const GRAMS_LABEL = { ok: '完整', partial: '有食材換算不了', empty: '沒有食材', pending: '存檔時還沒算完', failed: '資料庫查詢失敗', none: '沒有草稿（使用者新增的菜）' };
 const DRAFT_KCAL_LABEL = { partial: '草稿熱量：有食材算不出來', pending: '草稿熱量：存檔時還沒算完', failed: '草稿熱量：查詢失敗' };
+const OTHER_UNIT = '用資料庫其他單位的參考重量換算，可能偏高';
 function gramsCols(d){
   const s = d.gramsStatus && typeof d.gramsStatus === 'object' ? d.gramsStatus : null;
   if (!s) return {};
@@ -203,6 +204,8 @@ function gramsCols(d){
       note(which(d.draftIngredientGrams, byTable('basis')), '草稿', '沒有對到資料庫，用單位換算表'),
       note(which(d.ingredients, byTable('gramsBasis')), '最終', '沒有對到資料庫，用單位換算表'),
       note(which(d.ingredients, i => i.gramsBasis === 'similar'), '最終', '用相似食材的重量換算'),
+      note(which(d.draftIngredientGrams, i => i.otherUnit), '草稿', OTHER_UNIT),
+      note(which(d.ingredients, i => i.gramsOtherUnit), '最終', OTHER_UNIT),
       s.draftMatchLimited ? '草稿比對時碰到查詢上限' : '',
       note(which(d.ingredients, i => i.matchNote === 'limited'), '最終', '比對時碰到查詢上限'),
       note(which(d.ingredients, i => i.matchNote === 'failed'), '最終', '比對失敗')].filter(Boolean).join('；') };

@@ -707,11 +707,12 @@ python3 -m http.server 8000
 ### 12/28 論文表格需要的資料（受試者畫面不變）
 
 - **資訊類型（論文 Table 4，`backend/multi-categories.js` `categorize`）**：`ingredient-replace`／`ingredient-rename` → 菜名；`ingredient-remove` 看紀錄裡的 `ingredientOrigin`：`draft`（AI 草稿的食材，換過或改過名的也算）→ 菜名、`user`（使用者自己加的）→ 隱藏食物、沒有（舊紀錄）→ 空白；`ingredient-add` → 隱藏食物（三種方式相同，不看 `hidden`）；`sweetness` → 食用情境；油鹽糖空白。`biasType` 不變。
+- **點選模式：單一食材的菜改成和現有菜名相同**：食材名稱真的變了 → 記一列 `ingredient-rename`（`renameScope: 'ingredient'`，不是 `systemAuto`；和語音打字、對話相同）；食材沒變（只是確認）→ 不記。
 - **系統自動改的菜名**：換食材時菜名跟著改的那一列有 `systemAuto: true`（只有 multi.js `followDishName()` 會寫；舊紀錄看 `dishNameFrom` 或 `renameScope: 'dish-follow'`）。
 - **CSV (b) 最後新增**：`needsHiddenCheck`（1 = 新增／刪除的菜、新增的食材、拿掉自己加的食材：系統不判斷是「照片看不到」還是「看得到但 AI 漏掉」，請研究助理複查；`hidden` 意思不變）、`systemAuto`（1／0）、`table4InfoType`（匯出時用目前的規則重新分類，新舊紀錄都有；系統自動的列空白）。`infoType` 仍是紀錄裡存的值，舊紀錄不改寫。
 - **CSV (a) 最後新增**：`userCorrectionCount`（這道菜的修正次數，不算 `systemAuto`、不算 `netZero`；`correctionCount` 算法不變）。
 - **克數（論文 Table 6）**：存檔時算好放進 `dishes[]`，只在紀錄和後台，受試者看不到。換算和點選熱量同一套（multi.js `ingGrams`／`unitGrams`／`dbAmount`）：克、毫升照原數字（毫升當成克）；食物在資料庫裡自己的單位（1 碗、2 個）用它的參考重量 `refWeightG`，沒有參考重量 → 空白；杯、碗、盤、份、匙用 `multi-config.json` 的 `unitConversion`（沒對到資料庫的食材也用這張表）；個、片、顆沒有參考重量 → 空白。沒有份量 → 空白。有一個食材換算不了，整道菜就空白。
-  - CSV (a) 最後新增：`draftGrams`、`draftKcal`（AI 草稿整道菜的克數、熱量，用草稿剛出現時的食材、份量、資料庫比對結果，之後怎麼改都不變）、`finalGrams`（最終、還沒扣掉沒吃完的）、`finalEatenGrams`（× 吃了多少的比例；「剩下 __ 克」→ 減掉，最少 0；沒填吃了多少 = 全部吃完）、`draftIngredientGrams`、`finalIngredientGrams`（每個食材一段，用「、」連接）、`gramsStatus`（草稿和最終分開寫「完整」「有食材換算不了」等；存檔時還沒算完、用單位換算表（沒對到資料庫）、用相似食材的重量、比對時碰到查詢上限或失敗，也都寫在這裡，並註明第幾個食材）。
+  - CSV (a) 最後新增：`draftGrams`、`draftKcal`（AI 草稿整道菜的克數、熱量，用草稿剛出現時的食材、份量、資料庫比對結果，之後怎麼改都不變）、`finalGrams`（最終、還沒扣掉沒吃完的）、`finalEatenGrams`（× 吃了多少的比例；「剩下 __ 克」→ 減掉，最少 0；沒填吃了多少 = 全部吃完）、`draftIngredientGrams`、`finalIngredientGrams`（每個食材一段，用「、」連接）、`gramsStatus`（草稿和最終分開寫「完整」「有食材換算不了」等；存檔時還沒算完、用單位換算表（沒對到資料庫）、用相似食材的重量、選的單位是個／片／顆但資料庫食物是別的單位（「用資料庫其他單位的參考重量換算，可能偏高」）、比對時碰到查詢上限或失敗，也都寫在這裡，並註明第幾個食材）。
   - 使用者自己新增的菜沒有草稿 → 空白，不是 0。12/28 之前的紀錄全部空白，不回頭推算。
 - **食物資料庫查詢上限**（`backend/multi-foods-gate.js`）：每個 IP 每 10 分鐘最多看到 400 筆不同的老師資料。搜尋、分類、自動比對、相似食材、`/api/multi/kcal` 共用。三組共用的 `/api/nutrition`（一次回一筆比對到的名稱和熱量）與 `/api/food-words`（只看得出名稱）不在這個上限內，待研究助理決定。到了上限：公開的 TFND 和這個 IP 看過的食物照常可用，那一餐的紀錄留一筆事件 `foods_limit_reached {count, lastAt, apis}`（沒有食物名稱，受試者看不到），後台單筆紀錄上方會顯示。
   - **怎麼調**：Render → 後端服務 → Environment → 新增 `FOODS_PER_IP`，填 100～3000 的整數（例如 `800`）→ Save，Render 會重新部署。沒設或填錯就用 400。同一個 Wi-Fi 的受試者共用同一個 IP 的上限，多人同時進行時請調高。
