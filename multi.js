@@ -339,13 +339,13 @@
   }
   const round1 = n => Math.round(n * 10) / 10;
   /* (12/28) 克數（論文 Table 6）— 只存在紀錄，畫面不顯示。和 dbAmount 同一套規則：食物自己的單位（1 碗）用它的參考重量，
-     其他單位用 unitGrams；沒有份量、換算不了 → null（不猜）。basis：g-ml / table / refWeight / similar（用相似食材的參考重量） */
+     其他單位用 unitGrams；沒有份量、換算不了 → null（不猜）。basis：g-ml / table / refWeight / similar（用相似食材的參考重量：AI 找的，或使用者在搜尋畫面選「相似項目」估算的） */
   function ingGrams(g){
     if (!g || !(g.amount > 0) || !g.unit) return null;
     const similar = similarFood(g), f = g.food || similar;
     const own = !!f && !GRAM_LIKE.includes(g.unit) && ((PK && PK.unitsFor(f)) || []).includes(g.unit);
     const u = own ? (refOf(f) ? { grams: g.amount * refOf(f), conv: 'refWeight' } : null) : unitGrams(g.unit, g.amount, f);
-    return u ? { grams: round1(u.grams), basis: similar && u.conv === 'refWeight' ? 'similar' : u.conv } : null;
+    return u ? { grams: round1(u.grams), basis: u.conv === 'refWeight' && (similar || (g.match && g.match.matchType === 'estimate')) ? 'similar' : u.conv } : null;
   }
   // one ingredient that cannot be converted → no total for the dish
   const sumAll = list => (list.length && list.every(v => v != null) ? round1(list.reduce((a, b) => a + b, 0)) : null);
@@ -359,6 +359,7 @@
       const names = [...new Set(copy.ingredients.map(g => g.name))];
       const m = names.length ? await fetchExact(names) : { ok: true, exact: {} };
       if (!m.ok){ c.status = c.kcalStatus = 'failed'; return; }      // not known what it would have matched
+      if (m.limited) c.matchLimited = true;
       copy.ingredients.forEach(g => { g.food = PK ? foodLite(PK.pickPreferred(m.exact[g.name] || [])) : null; });
       c.ingredients = copy.ingredients.map(g => { const w = ingGrams(g);
         return { name: g.name, amount: g.amount, unit: g.unit, foodId: g.food ? g.food.id : null, foodName: g.food ? g.food.name : null, grams: w ? w.grams : null, basis: w ? w.basis : null, kcal: null }; });
@@ -382,7 +383,8 @@
   function finalGramsOf(d){
     const list = d.ingredients.map(g => (g.matchPending ? null : ingGrams(g)));
     const grams = list.map(w => (w ? w.grams : null)), total = sumAll(grams);
-    return { list, total, status: d.ingredients.some(g => g.matchPending) ? 'pending' : gramsState(grams),
+    const waiting = (g, k) => g.matchPending || (grams[k] == null && !g.food && g.amount != null && g.similar && g.similar.status === 'pending');
+    return { list, total, status: d.ingredients.some(waiting) ? 'pending' : gramsState(grams),
       eaten: total == null ? null : round1(d.leftoverGrams != null ? Math.max(0, total - d.leftoverGrams) : total * eatenShare(d)) };
   }
   // exact names in the database → { ok, exact }; the same names asked at the same time share one request
@@ -410,14 +412,16 @@
     const todo = pairs.filter(x => x.g && x.g.name && !x.g.match && !x.g.matchTried);
     if (!todo.length) return;
     todo.forEach(x => { x.g.matchTried = true; x.g.matchPending = true; x.sent = x.g.name; });
-    let exact = {};
+    let exact = {}, note = null;
     if (PK){
       const m = await fetchExact([...new Set(todo.map(x => x.g.name))]);
+      note = !m.ok ? 'failed' : m.limited ? 'limited' : null;
       if (m.ok) exact = m.exact;                             // else: no match → AI estimate as before
     }
     todo.forEach(({ d, g, sent }) => {
       if (d.removed || g.name !== sent) return;             // deleted, or renamed meanwhile: the newer match answers for it
       g.matchPending = false;
+      g.matchNote = note;                                   // back office only: the lookup failed / the foods quota left some out
       const pick = !g.match && PK ? PK.pickPreferred(exact[g.name] || []) : null;
       if (pick){
         g.food = foodLite(pick);
@@ -440,13 +444,14 @@
   }
   // calories of one ingredient of dish d → what is kept in g.nut (also used for the draft's own copy)
   async function dbNut(d, g, conv){
-    const r = await fetchKcal({ foodId: g.food.id, amount: conv.amount, unit: conv.unit,
+    const foodId = g.food.id;           // g.food may be gone when the answer comes (renamed meanwhile)
+    const r = await fetchKcal({ foodId, amount: conv.amount, unit: conv.unit,
       cooking: d.category === 'beverage' || !d.cooking ? null : (COOKING_TO_API[d.cooking] || d.cooking) });
     // kcalAmount / kcalUnit / unitConv: what the calculation really used (e.g. 1 杯 → 240 克 by the table)
     const used = { kcalAmount: conv.amount, kcalUnit: conv.unit, unitConv: conv.conv };
     return r.status === 'ok'
-      ? { status: 'ok', source: 'db', foodId: g.food.id, total: r.kcal, foodKcal: r.foodKcal, oilKcal: r.oilKcal, servings: r.servings, ...used }
-      : { status: r.status || 'failed', source: 'db', foodId: g.food.id, ...used };
+      ? { status: 'ok', source: 'db', foodId, total: r.kcal, foodKcal: r.foodKcal, oilKcal: r.oilKcal, servings: r.servings, ...used }
+      : { status: r.status || 'failed', source: 'db', foodId, ...used };
   }
   async function aiNut(d, g){
     let r = await fetchNutrition(ingPayload(d, g));
@@ -1219,7 +1224,7 @@
       const single = c.mode === 'single' && d.ingredients.length === 1;
       const renameScope = single ? 'dish+ingredient' : 'ingredient';
       const beforeIng = ingText(g), beforeDish = d.name, beforeAmt = g.amount != null ? fmtAmount(g.amount, g.unit) : '';
-      g.name = name; g.food = foodLite(p.food); g.match = m; g.matchTried = true; g.matchPending = false;
+      g.name = name; g.food = foodLite(p.food); g.match = m; g.matchTried = true; g.matchPending = false; g.matchNote = null;
       // 12/21 前測：份量（數量＋單位）一律保留；換算不了的單位只是算不出熱量，由使用者自己改單位
       const unitBad = g.unit != null && !unitOk(g);
       if (single) d.name = name;                       // 單一食物的菜：改菜名 = 菜名和食材一起改
@@ -1629,7 +1634,7 @@
     const extra = { ...(confirmed ? { confirmed: true } : {}) };
     const note = (c, d, o) => { if (c){ out.push({ seq: c.seq, summary: opSummary(o) }); if (d) touched.add(d); } return !!c; };
     const touched = new Set();
-    const addedList = [];
+    const addedList = [], firstSeq = meal.corrections.length;
     let anchor = sel ? sel.no : selectedNo;   // new dishes go under the dish selected when the sentence was sent, in the order they were said
     let added = null;    // a dish added by this answer becomes the selected dish (「下面有高麗菜」→「是炒的」 = the cabbage)
     try {
@@ -1637,6 +1642,8 @@
         const d = dishes.find(x => x.no === o.no);
         switch (o.op){
           case 'rename': if (d){
+            // 同一句話先換食材（菜名已自動跟著改）再說同樣的菜名：菜名是使用者自己說的，不是系統自動
+            if (d.name === o.name) meal.corrections.slice(firstSeq).forEach(c => { if (c.systemAuto && c.dishNo === d.no && c.to === o.name) c.systemAuto = false; });
             const b = d.name; d.name = o.name; d.nameMatch = null;
             // 只有一樣食材的菜：和點選一樣，菜名和食材一起改（份量、單位保留），再重新比對食物資料庫
             const g = d.ingredients.length === 1 ? d.ingredients[0] : null;
@@ -1878,7 +1885,7 @@
       plate: d.plate || null, ratio: d.ratio || null, ratioParts: d.ratioParts || null,
       amount: null, unit: null, amountText: amountText(d), cooking: d.cooking,
       ingredients: d.ingredients.map((i, k) => ({ name: i.name, amount: i.amount, unit: i.unit, origin: i.origin,
-        grams: w.list[k] ? w.list[k].grams : null, gramsBasis: w.list[k] ? w.list[k].basis : null,
+        grams: w.list[k] ? w.list[k].grams : null, gramsBasis: w.list[k] ? w.list[k].basis : null, ...(i.matchNote ? { matchNote: i.matchNote } : {}),
         ...(i.addedBy ? { addedBy: i.addedBy } : {}), kcal: ingKcal(i) != null ? Math.round(ingKcal(i)) : null,
         // (12/21 階段 4) 食物資料庫對應：matchType db / estimate / free（null = 沒對到，熱量是 AI 推估）、via auto / search / near / browse / free
         foodId: i.food ? i.food.id : null, foodName: i.food ? i.food.name : null, basisLabel: i.food ? basisOf(i.food) : null,
@@ -1897,7 +1904,7 @@
       notes: d.notes, draft: d.draft,
       // status: ok / partial（有食材換算不了）/ empty（沒有食材）/ pending（存檔時還沒算完）/ failed（查詢失敗）/ none（使用者新增的菜，沒有草稿）
       draftGrams: dc ? dc.grams : null, draftKcal: dc ? dc.kcal : null, finalGrams: w.total, finalEatenGrams: w.eaten,
-      gramsStatus: { draft: dc ? dc.status : 'none', draftKcal: dc ? dc.kcalStatus : 'none', final: w.status },
+      gramsStatus: { draft: dc ? dc.status : 'none', draftKcal: dc ? dc.kcalStatus : 'none', final: w.status, ...(dc && dc.matchLimited ? { draftMatchLimited: true } : {}) },
       draftIngredientGrams: dc ? dc.ingredients.map(i => ({ ...i })) : [],
       aidsUsed: (d.aidsUsed || []).slice().sort(), firstEditAt: d.firstEditAt || null, lastEditAt: d.lastEditAt || null,
       dwellSec: meal.dwell[d.no] || 0, renameMore: !!d.renameMore,

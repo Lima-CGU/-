@@ -42,9 +42,9 @@ async function open(browser, { aid, state = {} }){
       case '/api/foods/search': return json({ ...multiFoods.search(u.searchParams.get('q') || ''), ...lim });
       case '/api/foods/match': if (state.matchDelay) await state.matchDelay; return json({ exact: multiFoods.exact(body.names), ...lim });
       case '/api/foods/categories': return json(multiFoods.categories());
-      case '/api/multi/kcal': { const { httpStatus, ...pl } = multiFoods.kcalFor(body); return json(pl); }
+      case '/api/multi/kcal': { if (state.kcalDelay) await state.kcalDelay; const { httpStatus, ...pl } = multiFoods.kcalFor(body); return json(pl); }
       case '/api/nutrition': return json(body.name === '壬午' ? { status: 'ok', kcal: 70, matchedName: '假', source: 'tfnd', match: 'exact' } : { status: 'none' });
-      case '/api/multi/similar': return json({ ...(state.similar || { status: 'none' }), ...lim });
+      case '/api/multi/similar': if (state.similar === 'wait') return; return json({ ...(state.similar || { status: 'none' }), ...lim });
       case '/api/multi/chat': return json({ reply: '好的。', ops: state.ops || [], question: null, suggestions: [], dropped: [] });
       case '/api/multi/records': uploads.push(body.record); return json({ ok: true });
       default: return json({ ok: true });
@@ -113,6 +113,11 @@ const SCENARIOS = {
     assert.deepStrictEqual(c, [['2', 'ingredient-rename', 'ingredient', '0', '菜名'], ['2', 'name', 'dish-follow', '1', ''], ['3', 'name', 'dish+ingredient', '0', '菜名'],
       ['6', 'ingredient-replace', '', '0', '菜名'], ['6', 'name', 'dish-follow', '1', ''], ['1', 'name', 'dish+ingredient', '0', '菜名'],
       ['5', 'name', 'dish+ingredient', '0', '菜名'], ['5', 'ingredient-replace', '', '0', '菜名'], ['5', 'name', 'dish-follow', '1', '']]);
+    // the same sentence changes the ingredient AND names the dish: the name is the user's
+    const u = await open(b, { aid: 2 });
+    await u.say([{ op: 'replaceIngredient', no: 2, from: '丙子', name: '己卯' }, { op: 'rename', no: 2, name: '炒己卯' }]);
+    assert.deepStrictEqual((await u.corr()).map(x => [x.field, x.systemAuto]), [['ingredient-replace', undefined], ['name', false]]);
+    assert.strictEqual(dishRows(await u.save())[1].userCorrectionCount, '2'); t.errors.push(...u.errors); await u.ctx.close();
     assert.deepStrictEqual(r.dishes.slice(0, 6).map(d => d.name), ['癸未', '炒戊寅', '己卯', '己卯庚辰', '庚辰', '庚辰湯']);
     assert.deepStrictEqual(dishRows(r).map(x => [x.correctionCount, x.userCorrectionCount]), [['1', '1'], ['2', '1'], ['1', '1'], ['0', '0'], ['3', '2'], ['2', '1']]);
     return t;
@@ -143,9 +148,24 @@ const SCENARIOS = {
       ['100', '120', '150', '150', '100', '150', '草稿：完整；最終：完整'],
       ['', '', '', '', '、50', '、50', '草稿：有食材換算不了；最終：有食材換算不了；草稿熱量：有食材算不出來'],
       ['', '', '', '', '', '', '草稿：有食材換算不了；最終：有食材換算不了；草稿熱量：有食材算不出來'],
-      ['200', '70', '200', '200', '200', '200', '草稿：完整；最終：完整'],
+      ['200', '70', '200', '200', '200', '200', '草稿：完整；最終：完整；草稿第 1 個食材沒有對到資料庫，用單位換算表；最終第 1 個食材沒有對到資料庫，用單位換算表'],
       ['', '', '150', '150', '', '150', '草稿：沒有草稿（使用者新增的菜）；最終：完整；最終第 1 個食材用相似食材的重量換算'],
       ['', '', '', '', '', '', '草稿：沒有草稿（使用者新增的菜）；最終：有食材換算不了']]);
+    return t;
+  },
+  /* 「相似項目」 picked in the search screen = a similar food's weight; an ingredient renamed while its calories are on the way: no error;
+     a similar food still being looked up when saved = not finished, not 「換算不了」 */
+  async gramsEdges(b){
+    let go; const state = { similar: 'wait', kcalDelay: null };
+    const t = await open(b, { aid: 1, state });
+    await t.marker(3); await t.pick('[data-act="rename-ing"]', '大戊寅');         // 近似：戊寅
+    state.kcalDelay = new Promise(r => { go = r; });
+    await t.marker(1); await t.page.click('.tc-panel [data-step="1"]');            // 1 → 1.5 碗: the calories are asked
+    await t.pick('[data-act="rename-ing"]', '天地'); state.kcalDelay = null; go(); await t.page.waitForTimeout(150);
+    await t.aid(2); await t.say([{ op: 'addDish', name: '玄黃', category: 'food', amount: 2, unit: '個' }]);
+    const d = dishRows(await t.save());
+    assert.strictEqual(d[2].finalGrams, '100'); assert.match(d[2].gramsStatus, /最終第 1 個食材用相似食材的重量換算/);
+    assert.match(d[0].gramsStatus, /最終：完整；最終第 1 個食材沒有對到資料庫/); assert.match(d[6].gramsStatus, /最終：存檔時還沒算完/);
     return t;
   },
   /* e: 吃了多少 → finalEatenGrams; the calorie rules stay (剩下克數 only with all 克) */
@@ -198,6 +218,7 @@ const SCENARIOS = {
     await t.pick('#mAddDishBtn', '不存在的'); await t.pick('#mAddDishBtn', '庚辰');
     assert.ok(!/上限|limit/i.test(await t.page.textContent('body')));
     const r = await t.save(), ev = r.events.filter(e => e.event === 'foods_limit_reached');
+    assert.match(dishRows(r)[0].gramsStatus, /草稿比對時碰到查詢上限；最終第 1 個食材比對時碰到查詢上限/);
     assert.strictEqual(ev.length, 1); assert.ok(ev[0].detail.count >= 3); assert.deepStrictEqual(ev[0].detail.apis.slice().sort(), ['match', 'search', 'similar']);
     assert.deepStrictEqual(Object.keys(ev[0].detail).sort(), ['apis', 'count', 'lastAt']);
     return t;

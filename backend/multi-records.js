@@ -193,11 +193,19 @@ function gramsCols(d){
   const s = d.gramsStatus && typeof d.gramsStatus === 'object' ? d.gramsStatus : null;
   if (!s) return {};
   const seg = list => { const v = (Array.isArray(list) ? list : []).map(i => (i && numOr(i.grams) != null ? String(i.grams) : '')); return v.some(Boolean) ? v.join('、') : ''; };
-  const similar = (d.ingredients || []).map((i, k) => (i && i.gramsBasis === 'similar' ? k + 1 : null)).filter(Boolean);
+  // the numbers that are not the food's own database weight are named here, never silent
+  const which = (list, test) => (Array.isArray(list) ? list : []).map((i, k) => (i && test(i) ? k + 1 : null)).filter(Boolean).join('、');
+  const note = (nos, before, after) => (nos ? `${before}第 ${nos} 個食材${after}` : '');
+  const byTable = basis => i => i[basis] === 'table' && !i.foodId;
   return { draftGrams: numOr(d.draftGrams), draftKcal: numOr(d.draftKcal), finalGrams: numOr(d.finalGrams), finalEatenGrams: numOr(d.finalEatenGrams),
     draftIngredientGrams: seg(d.draftIngredientGrams), finalIngredientGrams: seg(d.ingredients),
     gramsStatus: [`草稿：${GRAMS_LABEL[s.draft] || s.draft}`, `最終：${GRAMS_LABEL[s.final] || s.final}`, DRAFT_KCAL_LABEL[s.draftKcal],
-      similar.length ? `最終第 ${similar.join('、')} 個食材用相似食材的重量換算` : ''].filter(Boolean).join('；') };
+      note(which(d.draftIngredientGrams, byTable('basis')), '草稿', '沒有對到資料庫，用單位換算表'),
+      note(which(d.ingredients, byTable('gramsBasis')), '最終', '沒有對到資料庫，用單位換算表'),
+      note(which(d.ingredients, i => i.gramsBasis === 'similar'), '最終', '用相似食材的重量換算'),
+      s.draftMatchLimited ? '草稿比對時碰到查詢上限' : '',
+      note(which(d.ingredients, i => i.matchNote === 'limited'), '最終', '比對時碰到查詢上限'),
+      note(which(d.ingredients, i => i.matchNote === 'failed'), '最終', '比對失敗')].filter(Boolean).join('；') };
 }
 function toDishCsv(list){
   const rows = [];
