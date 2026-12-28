@@ -65,7 +65,7 @@ function candidates(words, search){
 
 /**
  * askText(prompt) / askPhoto(image, prompt) → the AI's parsed JSON.
- * gate(food) → false when this caller may not see that food any more (foods quota).
+ * gate(food) → false when this caller may not see that food any more (foods quota, multi-foods-gate.js).
  */
 function create({ search, askText, askPhoto, timeoutMs = TIMEOUT_MS, maxRunning = MAX_RUNNING }){
   let running = 0;
@@ -74,17 +74,19 @@ function create({ search, askText, askPhoto, timeoutMs = TIMEOUT_MS, maxRunning 
     const t = await askText(termsPrompt(r));
     if (state.over) return { status: 'failed', reason: 'timeout' };      // no second AI call for nobody
     const terms = (t && Array.isArray(t.terms) ? t.terms : []).map(x => str(x, 12)).filter(Boolean).slice(0, MAX_TERMS);
-    const found = candidates([...new Set([r.name, ...terms])], search);
-    const list = found.filter(gate);
+    const words = [...new Set([r.name, ...terms])];
+    const found = candidates(words, search);
+    let list = found.filter(gate);
     const limited = list.length < found.length;
-    if (!list.length) return limited ? { status: 'failed', reason: 'quota' } : { status: 'none' };
+    if (limited) list = candidates(words, w => search(w, gate)).filter(gate);   // the public (and already seen) foods further down
+    if (!list.length) return limited ? { status: 'failed', reason: 'quota', limited } : { status: 'none' };
     const p = await askPhoto(r.image, pickPrompt(r, list));
     const id = p && (typeof p.id === 'string' || typeof p.id === 'number') ? String(p.id).trim() : null;
     if (!p || !('id' in p)) return { status: 'failed', reason: 'ai' };
     if (p.id === null || id === '' || id === 'null') return { status: 'none', ...(limited ? { limited } : {}) };
     const food = list.find(f => f.id === id);
-    if (!food) return { status: 'failed', reason: 'bad-id' };
-    return { status: 'ok', food: { id: food.id, name: food.name, unit: food.unit, refWeightG: food.refWeightG } };
+    if (!food) return { status: 'failed', reason: 'bad-id', ...(limited ? { limited } : {}) };
+    return { status: 'ok', food: { id: food.id, name: food.name, unit: food.unit, refWeightG: food.refWeightG }, ...(limited ? { limited } : {}) };
   }
   function withTimeout(p, state){
     let timer;
@@ -108,8 +110,8 @@ function create({ search, askText, askPhoto, timeoutMs = TIMEOUT_MS, maxRunning 
       p.then(x => { if (x.status === 'failed' || x.limited) cache.delete(key); });
     }
     const { limited, ...out } = await p;
-    if (out.status === 'ok' && !gate(out.food)) return { httpStatus: 200, status: 'failed', reason: 'quota' };
-    return { httpStatus: 200, ...out };
+    if (out.status === 'ok' && !gate(out.food)) return { httpStatus: 200, status: 'failed', reason: 'quota', limited: true };
+    return { httpStatus: 200, ...out, ...(limited ? { limited } : {}) };      // limited: some database foods were left out (foods quota)
   };
 }
 module.exports = { create, parseRequest, candidates, termsPrompt, pickPrompt, MAX_CANDIDATES, TIMEOUT_MS };

@@ -13,6 +13,8 @@
   .mm-table th, .mm-table td{ border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
   .mm-table th{ background: var(--purple-soft); position: sticky; top: 0; }
   .mm-scroll{ overflow-x: auto; }
+  .mm-wrap{ grid-template-columns: minmax(0, 1fr); }      /* a wide table scrolls inside .mm-scroll, not the page */
+  #detail .mm-table{ min-width: 960px; }
   .mm-row{ cursor: pointer; } .mm-row:hover{ background: #faf8ff; }
   .mm-row.is-on{ background: var(--purple-soft); }
   .mm-arrow{ color: var(--ink-soft); padding: 0 4px; }
@@ -64,6 +66,7 @@
     <section class="card" id="detail" hidden></section>
   </div>
 </main>
+<script src="backend/multi-categories.js?v=1228"></script>
 <script src="admin-multi.js"></script>
 </body>
 </html>
