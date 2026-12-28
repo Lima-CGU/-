@@ -127,13 +127,89 @@ const SCENARIOS = {
     assert.strictEqual(c.renameScope, 'dish+ingredient'); assert.strictEqual(c.systemAuto, true);
     return t;
   },
+  /* d: draft and final grams — 克, 碗 (own weight / table), 個, a mixed dish, one that cannot be converted, no portion, a similar food; never on the screen */
+  async grams(b){
+    const t = await open(b, { aid: 2, state: { similar: { status: 'ok', food: { id: 'f3', name: '戊寅', unit: '個', refWeightG: 50 } } } });
+    await t.say([{ op: 'addDish', name: '子丑寅', category: 'food', amount: 3, unit: '個' }]);           // not in the database → similar food, 50 g each
+    await t.page.waitForFunction(() => { const g = window.__multi.dishes[6].ingredients[0]; return g.nut && g.nut.source === 'similar'; });
+    await t.say([{ op: 'addDish', name: '癸未', category: 'food', amount: 2, unit: '份' }]);             // its own 份 has no weight → not guessed
+    await t.page.waitForFunction(() => { const g = window.__multi.dishes[7].ingredients[0]; return g.nut && g.nut.status === 'ok'; });
+    await t.say([{ op: 'ingredientAmount', no: 3, name: '戊寅', amount: 3, unit: '個' }]);
+    assert.ok(!/80\.0|280|180 克|100 克|150 克/.test(await t.page.textContent('#app')), 'no grams on the screen');
+    const d = dishRows(await t.save()).map(x => [x.draftGrams, x.draftKcal, x.finalGrams, x.finalEatenGrams, x.draftIngredientGrams, x.finalIngredientGrams, x.gramsStatus]);
+    assert.deepStrictEqual(d, [
+      ['180', '200', '180', '180', '180', '180', '草稿：完整；最終：完整'],
+      ['280', '320', '280', '280', '80、200', '80、200', '草稿：完整；最終：完整'],
+      ['100', '120', '150', '150', '100', '150', '草稿：完整；最終：完整'],
+      ['', '', '', '', '、50', '、50', '草稿：有食材換算不了；最終：有食材換算不了；草稿熱量：有食材算不出來'],
+      ['', '', '', '', '', '', '草稿：有食材換算不了；最終：有食材換算不了；草稿熱量：有食材算不出來'],
+      ['200', '70', '200', '200', '200', '200', '草稿：完整；最終：完整'],
+      ['', '', '150', '150', '', '150', '草稿：沒有草稿（使用者新增的菜）；最終：完整；最終第 1 個食材用相似食材的重量換算'],
+      ['', '', '', '', '', '', '草稿：沒有草稿（使用者新增的菜）；最終：有食材換算不了']]);
+    return t;
+  },
+  /* e: 吃了多少 → finalEatenGrams; the calorie rules stay (剩下克數 only with all 克) */
+  async eaten(b){
+    const t = await open(b, { aid: 1 });
+    const left = async (no, k) => { await t.marker(no); await t.page.click(`[data-left="${k}"]`); };
+    await left(1, 'none'); await left(2, 'some'); await left(3, 'half'); await left(6, 'lots');
+    const r = await t.save();
+    assert.deepStrictEqual([0, 1, 2, 5].map(i => [r.dishes[i].finalGrams, r.dishes[i].finalEatenGrams]), [[180, 180], [280, 210], [100, 50], [200, 50]]);
+    const u = await open(b, { aid: 1 });
+    const grams = async (no, n) => { await u.marker(no); await u.page.fill('#mLeftGrams', String(n)); await u.page.press('#mLeftGrams', 'Enter'); };
+    await grams(1, 30); await grams(3, 500); await grams(4, 20);
+    const s = await u.save();
+    assert.deepStrictEqual([0, 2, 3].map(i => [s.dishes[i].finalGrams, s.dishes[i].finalEatenGrams, s.dishes[i].leftoverApplied]), [[180, 150, false], [100, 0, false], [null, null, false]]);
+    assert.strictEqual(s.dishes[0].kcal, 200, 'calories as before'); assert.strictEqual(dishRows(s)[2].finalEatenGrams, '0');
+    t.errors.push(...u.errors); await u.ctx.close();
+    return t;
+  },
+  /* f: the ingredient is changed before the draft's lookup is back → the draft's numbers stay the draft's */
+  async draftKept(b){
+    let go; const state = { matchDelay: new Promise(r => { go = r; }) };
+    const t = await open(b, { aid: 2, state });
+    await t.say([{ op: 'replaceIngredient', no: 1, from: '甲乙飯', name: '庚辰' }, { op: 'cooking', no: 1, cooking: '炸' }, { op: 'ingredientAmount', no: 3, name: '戊寅', amount: 9, unit: '個' }]);
+    await t.say([{ op: 'replaceIngredient', no: 2, from: '丙子', name: '己卯' }, { op: 'removeIngredient', no: 2, name: '庚辰' }]);
+    state.matchDelay = null; go();
+    await t.page.waitForFunction(() => window.__multi.dishes.every(d => d.draftCalc.kcalStatus !== 'pending'));
+    const r = await t.save();
+    assert.deepStrictEqual(r.dishes.slice(0, 3).map(d => [d.draftGrams, d.draftKcal, d.finalGrams]), [[180, 200, 200], [280, 320, 80], [100, 120, 450]]);
+    assert.strictEqual(r.dishes[0].name, '庚辰');
+    return t;
+  },
+  /* saved while the draft's lookup is still on its way: blank + a note, 「完成」 is not held up by it */
+  async draftPending(b){
+    let go; const state = { matchDelay: new Promise(r => { go = r; }) };
+    const t = await open(b, { aid: 2, state });
+    for (const [no, from] of [[1, '甲乙飯'], [2, '丙子'], [3, '戊寅'], [4, '己卯'], [5, '辛巳'], [6, '壬午']]) await t.say([{ op: 'replaceIngredient', no, from, name: '新' + no }]);
+    await t.say([{ op: 'removeIngredient', no: 2, name: '庚辰' }, { op: 'removeIngredient', no: 4, name: '庚辰' }]);
+    // the new foods are looked up without delay from here on
+    state.matchDelay = null;
+    await t.say([{ op: 'rename', no: 1, name: '庚辰' }]);
+    await t.page.evaluate(() => window.__multi.dishes.forEach(d => d.ingredients.forEach(g => { g.matchPending = false; g.nut = { status: 'none' }; })));   // only the draft's own lookup is left
+    const t0 = Date.now(); const r = await t.save(); assert.ok(Date.now() - t0 < 5000, 'not held up');
+    assert.deepStrictEqual(dishRows(r).slice(0, 1).map(x => [x.draftGrams, x.draftKcal, x.draftIngredientGrams, x.gramsStatus]), [['', '', '', '草稿：存檔時還沒算完；最終：完整；草稿熱量：存檔時還沒算完']]);
+    go(); await t.page.waitForTimeout(200);
+    return t;
+  },
+  /* h: the foods quota → one event for the meal, no food name in it, nothing on the screen */
+  async limited(b){
+    const t = await open(b, { aid: 1, state: { limited: ['/api/foods/search', '/api/foods/match', '/api/multi/similar'] } });
+    await t.pick('#mAddDishBtn', '不存在的'); await t.pick('#mAddDishBtn', '庚辰');
+    assert.ok(!/上限|limit/i.test(await t.page.textContent('body')));
+    const r = await t.save(), ev = r.events.filter(e => e.event === 'foods_limit_reached');
+    assert.strictEqual(ev.length, 1); assert.ok(ev[0].detail.count >= 3); assert.deepStrictEqual(ev[0].detail.apis.slice().sort(), ['match', 'search', 'similar']);
+    assert.deepStrictEqual(Object.keys(ev[0].detail).sort(), ['apis', 'count', 'lastAt']);
+    return t;
+  },
   /* the back office: Table 4 class, 系統自動, 需要複查 (new and old records) */
   async admin(b){
     const ctx = await b.newContext({ viewport: { width: 1280, height: 900 } });
     const page = await ctx.newPage(); page.setDefaultTimeout(10000);
     const errors = [];
     page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-    const recs = [{ id: 'mm-new00001', pid: 'P1', study: 'multi', mealKind: 'A', times: {}, dishes: [], corrections: [
+    const recs = [{ id: 'mm-new00001', pid: 'P1', study: 'multi', mealKind: 'A', times: {}, dishes: [{ no: 1, name: '乙', draft: { name: '甲', ingredients: [] }, ingredients: [], draftGrams: 180, finalGrams: 200, finalEatenGrams: 100, gramsStatus: { draft: 'ok', final: 'ok', draftKcal: 'ok' } }],
+      events: [{ event: 'foods_limit_reached', t: 12, detail: { count: 3, apis: ['search'], lastAt: '2026-12-28T00:00:00Z' } }], corrections: [
       { seq: 1, field: 'ingredient-add', from: '', to: '甲', infoType: null, biasType: '食材' }, { seq: 2, field: 'name', from: '甲', to: '乙', dishNameFrom: '甲', infoType: '菜名', biasType: '食材' }] },
       { id: 'mm-old00002', pid: 'P0', times: {} }];
     await page.route('https://xianghu-backend.onrender.com/**', route => {
@@ -146,6 +222,7 @@ const SCENARIOS = {
     await page.locator('.mm-row').nth(0).click(); await page.waitForSelector('#detail .mm-table');
     const cells = await page.$$eval('#detail .mm-table:first-of-type tbody tr', trs => trs.slice(0, 2).map(tr => [...tr.cells].slice(8).map(td => td.textContent)));
     assert.deepStrictEqual(cells, [['', '食材', '隱藏食物', '', '需要複查'], ['菜名', '食材', '', '系統自動', '']]);
+    assert.match(await page.textContent('#detail'), /查詢上限.*共 3 次（搜尋）/); assert.match(await page.textContent('#detail'), /草稿 180 克 → 最終 200 克，實際吃 100 克/);
     await page.locator('.mm-row').nth(1).click(); await page.waitForFunction(() => /舊版紀錄/.test(document.querySelector('#detail').textContent));
     assert.ok(!/undefined|NaN/.test(await page.textContent('#detail')));
     return { errors, ctx };

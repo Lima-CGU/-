@@ -54,7 +54,7 @@ const CORR_OLD = ['recordId', 'pid', 'sessionId', 'mealKind', 'practice', 'photo
   'matchType', 'matchVia', 'matchQuery', 'foodId', 'renameScope'];
 assert.deepStrictEqual(R.CORR_HEAD, [...CORR_OLD, 'needsHiddenCheck', 'systemAuto', 'table4InfoType']);
 const DISH_NEW = R.DISH_HEAD.slice(R.DISH_HEAD.indexOf('ingredientSimilarStatus') + 1);
-assert.strictEqual(DISH_NEW[0], 'userCorrectionCount');
+assert.deepStrictEqual(DISH_NEW, ['userCorrectionCount', 'draftGrams', 'draftKcal', 'finalGrams', 'finalEatenGrams', 'draftIngredientGrams', 'finalIngredientGrams', 'gramsStatus']);
 
 // b / c. an ingredient changed + the dish name following it; a stepper pair back to where it was
 const rec = more => ({ id: 'mm-test1228', study: 'multi', pid: 'DEVTEST', mealKind: 'A', appVersion: 'multi-v5-1228', draft: [], times: {}, corrections: [], dishes: [], ...more });
@@ -90,6 +90,7 @@ assert.deepStrictEqual(oc.map(x => x.table4InfoType), ['菜名', '', '隱藏食�
 assert.deepStrictEqual(oc.map(x => x.systemAuto), ['0', '1', '0', '0', '0', '0', '0', '0', '0']);
 assert.deepStrictEqual(oc.map(x => x.needsHiddenCheck), ['0', '0', '1', '0', '0', '0', '0', '1', '0']);
 assert.deepStrictEqual(od.map(x => [x.correctionCount, x.userCorrectionCount]), [['5', '4'], ['3', '3'], ['1', '1']]);
+od.forEach(x => assert.deepStrictEqual(DISH_NEW.slice(1).map(k => x[k]), ['', '', '', '', '', '', ''], 'no grams in old records → blank'));
 old.forEach(r => R.summarize(r));
 if (process.argv[2]){
   const M = require(path.resolve(process.argv[2]));

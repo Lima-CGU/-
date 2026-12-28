@@ -184,7 +184,21 @@ const DISH_HEAD = [...BASE_HEAD, 'savedAt', 'mealEditSec', 'mealTotalSec', 'aidS
   // 12/24: 畫面上的位置（1 = 最上面）、吃了多少的代碼（none／some／half／lots；文字 12/24 改過，分析請用這一欄）、相似食材（ok／none／failed／pending）
   'displayPosition', 'leftoverCode', 'ingredientSimilarIds', 'ingredientSimilarNames', 'ingredientSimilarStatus',
   // 12/28: 受試者自己的修正次數（不算系統自動改的菜名 systemAuto，也不算 netZero）
-  'userCorrectionCount'];
+  'userCorrectionCount',
+  // 12/28: 克數（論文 Table 6）和 AI 草稿的熱量；網頁在當時算好存進紀錄，這裡只輸出，舊紀錄空白（不回頭推算）
+  'draftGrams', 'draftKcal', 'finalGrams', 'finalEatenGrams', 'draftIngredientGrams', 'finalIngredientGrams', 'gramsStatus'];
+const GRAMS_LABEL = { ok: '完整', partial: '有食材換算不了', empty: '沒有食材', pending: '存檔時還沒算完', failed: '資料庫查詢失敗', none: '沒有草稿（使用者新增的菜）' };
+const DRAFT_KCAL_LABEL = { partial: '草稿熱量：有食材算不出來', pending: '草稿熱量：存檔時還沒算完', failed: '草稿熱量：查詢失敗' };
+function gramsCols(d){
+  const s = d.gramsStatus && typeof d.gramsStatus === 'object' ? d.gramsStatus : null;
+  if (!s) return {};
+  const seg = list => { const v = (Array.isArray(list) ? list : []).map(i => (i && numOr(i.grams) != null ? String(i.grams) : '')); return v.some(Boolean) ? v.join('、') : ''; };
+  const similar = (d.ingredients || []).map((i, k) => (i && i.gramsBasis === 'similar' ? k + 1 : null)).filter(Boolean);
+  return { draftGrams: numOr(d.draftGrams), draftKcal: numOr(d.draftKcal), finalGrams: numOr(d.finalGrams), finalEatenGrams: numOr(d.finalEatenGrams),
+    draftIngredientGrams: seg(d.draftIngredientGrams), finalIngredientGrams: seg(d.ingredients),
+    gramsStatus: [`草稿：${GRAMS_LABEL[s.draft] || s.draft}`, `最終：${GRAMS_LABEL[s.final] || s.final}`, DRAFT_KCAL_LABEL[s.draftKcal],
+      similar.length ? `最終第 ${similar.join('、')} 個食材用相似食材的重量換算` : ''].filter(Boolean).join('；') };
+}
 function toDishCsv(list){
   const rows = [];
   for (const r of list){
@@ -213,6 +227,7 @@ function toDishCsv(list){
         addedAid: d.addedBy && d.addedBy.aid != null ? d.addedBy.aid : '', addedVia: d.addedBy && d.addedBy.via || '',
         ...ingMatchCols(d), ...similarCols(d),
         displayPosition: numOr(d.displayPosition) != null ? d.displayPosition : '', leftoverCode: LEFTOVER_CODES.includes(d.leftover) ? d.leftover : '',
+        ...gramsCols(d),
         userCorrectionCount: (r.corrections || []).filter(c => c.dishNo === d.no && !c.netZero && !CAT.isSystemAuto(c)).length,
         editDoneCount: numOr(r.editDoneCount) != null ? r.editDoneCount : '', mealDoneAt: t.doneAt || '' });
     }

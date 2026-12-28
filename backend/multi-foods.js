@@ -129,7 +129,15 @@ function lcs(a, b){
   return best;
 }
 // similar = shares >= 2 chars in a row, covers >= 2/3 of the query, and ends in the same character
-function near(q){
+/* allow (multi-foods-gate.js): may this caller see the food? Rows it may not see are skipped, so the public rows
+   further down the list still come through. No allow → everything. */
+function take(list, max, allow){
+  const res = [];
+  for (const x of list){ if (res.length >= max) break; if (!allow || allow(x.f)) res.push(x); }
+  return res;
+}
+const totalOf = (list, allow) => (allow && allow.blocked && allow.blocked() ? list.filter(x => allow.peek(x.f)).length : list.length);
+function near(q, allow){
   if (q.length < 2) return [];
   const hits = [];
   all.forEach(f => {
@@ -137,29 +145,29 @@ function near(q){
     if (r >= 2 && r / q.length >= 2 / 3 && n.slice(-1) === q.slice(-1)) hits.push({ f, score: r, len: n.length });
   });
   hits.sort((a, b) => b.score - a.score || a.len - b.len || cmpId(a.f, b.f));
-  return hits.slice(0, NEAR_MAX).map(h => out(h.f));
+  return take(hits, NEAR_MAX, allow).map(h => out(h.f));
 }
 const cmpId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 // f-ids (foods1000) before t-ids (TFND) on a tie, then by id → stable
-function search(query){
+function search(query, allow){
   loadTfnd();
   const q = squash(query).slice(0, QUERY_MAX);
   if (!q) return { query: '', total: 0, items: [], near: [] };
   const hits = [];
   all.forEach(f => { const h = hitOf(f, q); if (h) hits.push({ f, ...h }); });
   hits.sort((a, b) => a.rank - b.rank || (a.alias ? 1 : 0) - (b.alias ? 1 : 0) || a.len - b.len || cmpId(a.f, b.f));
-  const items = hits.slice(0, SEARCH_MAX).map(h => out(h.f, h.alias ? { alias: h.alias } : null));
-  return { query: q, total: hits.length, items, near: hits.length ? [] : near(q) };
+  const items = take(hits, SEARCH_MAX, allow).map(h => out(h.f, h.alias ? { alias: h.alias } : null));
+  return { query: q, total: totalOf(hits, allow), items, near: hits.length ? [] : near(q, allow) };
 }
 /** Exact-name items for each name (auto-confirm, README 5.3): { name: [items] } — name only, never a 俗名. */
-function exact(names){
+function exact(names, allow){
   loadTfnd();
   const res = {};
   (Array.isArray(names) ? names : []).slice(0, MATCH_NAMES_MAX).forEach(n => {
     const nm = String(n || '').slice(0, QUERY_MAX);
     const q = squash(nm);
     if (!q || res[nm]) return;
-    res[nm] = all.filter(f => f._n === q).sort(cmpId).slice(0, 5).map(f => out(f));
+    res[nm] = take(all.filter(f => f._n === q).sort(cmpId).map(f => ({ f })), 5, allow).map(x => out(x.f));
   });
   return res;
 }
@@ -173,7 +181,7 @@ function categories(){
   return { groups: Object.keys(counts).sort(byZh).map(k => ({ label: k, count: counts[k] })) };
 }
 // path = [category, sub, detail]; levels with one branch are skipped (like the package's browseView)
-function browse(pathIn){
+function browse(pathIn, allow){
   loadTfnd();
   const p = (Array.isArray(pathIn) ? pathIn : []).slice(0, 3).map(x => String(x == null ? '' : x).slice(0, 40));
   const path = p.slice();
@@ -181,8 +189,9 @@ function browse(pathIn){
     const items = all.filter(f => path.every((v, i) => (f[LEVELS[i]] || '') === v));
     if (!items.length) return { path, groups: [], items: [], total: 0 };
     if (path.length >= LEVELS.length){
-      const sorted = items.slice().sort((a, b) => byZh(a.name, b.name));
-      return { path, groups: null, total: sorted.length, items: sorted.slice(0, BROWSE_MAX).map(f => out(f)) };
+      const sorted = items.slice().sort((a, b) => byZh(a.name, b.name)).map(f => ({ f }));
+      const shown = take(sorted, BROWSE_MAX, allow).map(x => out(x.f));
+      return { path, groups: null, total: totalOf(sorted, allow), items: shown };
     }
     const counts = {};
     items.forEach(f => { const k = f[LEVELS[path.length]] || ''; counts[k] = (counts[k] || 0) + 1; });
@@ -241,11 +250,12 @@ function unitsFor(food){
 }
 const byId = id => all.find(f => f.id === id) || null;
 /** POST /api/multi/kcal body → result (foodId must exist; the client never sends kcal numbers). */
-function kcalFor(body){
+function kcalFor(body, allow){
   loadTfnd();
   const b = body && typeof body === 'object' ? body : {};
   const food = byId(String(b.foodId || '').slice(0, 20));
   if (!food) return { httpStatus: 404, error: '找不到這個食物。' };
+  if (allow && !allow(food)) return { httpStatus: 200, status: 'failed' };
   const cooking = typeof b.cooking === 'string' ? b.cooking.slice(0, 6) : null;
   return { httpStatus: 200, foodId: food.id, ...calcKcal(food, b.amount, typeof b.unit === 'string' ? b.unit.slice(0, 8) : null, cooking) };
 }
