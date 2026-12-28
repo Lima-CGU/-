@@ -54,7 +54,7 @@ const run = async (aid, message, reply, extra = {}) => mc.chat({ aid, dishes: DI
   assert.deepStrictEqual(r.ops.map(o => o.op), ['leftover'], 'AI-invented food dropped');
   assert.ok(!/滷蛋/.test(r.reply), 'no hint in the reply');
   assert.strictEqual(r.question, null, 'hinting question dropped');
-  assert.deepStrictEqual(r.suggestions, ['剩一些']);
+  assert.deepStrictEqual(r.suggestions, ['吃了大部分'], '12/24: the old wording is shown with the new words');
   // Aid 3 question limit
   r = await run(3, '剩下的那個', { reply: '', ops: [], question: '你說的是哪一道菜呢？' }, { askedCount: 2 });
   assert.strictEqual(r.question, null);

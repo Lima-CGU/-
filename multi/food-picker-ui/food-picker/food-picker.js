@@ -191,7 +191,7 @@
       '<div class="pk-top"><button type="button" class="pk-icon-btn" data-act="close" aria-label="關閉，不更改">' + ICON_X + '</button><h2>' + esc(o.title) + '</h2></div>' +
       (o.currentName ? '<div class="pk-current">目前：<b>' + esc(o.currentName) + '</b></div>' : '<div class="pk-current">' + esc(o.emptyCurrent || '挑一個食材加進這道菜') + '</div>') +
       '<div class="pk-search">' + ICON_MAG +
-        '<input type="search" id="pkInput" placeholder="輸入食物名稱，例如：高麗菜" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="食物名稱">' +
+        '<input type="search" id="pkInput" placeholder="輸入食物名稱，例如：地瓜" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="食物名稱">' +
         '<button type="button" class="pk-clear" data-act="clear" aria-label="清除輸入" hidden>' + ICON_X + '</button></div>' +
       '<div class="pk-body" id="pkBody"></div>' +
       '<div class="pk-bar" id="pkBar"></div>';

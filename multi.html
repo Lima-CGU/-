@@ -105,10 +105,10 @@
       <div class="chat-foot" id="mChatFoot" hidden>
         <div class="quick" id="mSuggest" hidden></div>
         <div class="chat-row">
-          <button type="button" class="mic-btn" id="mMicBtn" aria-label="用說的">🎤</button>
           <textarea id="mChatInput" rows="1" maxlength="500" placeholder="說說看或打字…"></textarea>
-          <button type="button" class="send-btn" id="mSendBtn" aria-label="送出">➤</button>
+          <button type="button" class="send-btn" id="mSendBtn">送出</button>
         </div>
+        <button type="button" class="mic-btn" id="mMicBtn"><span aria-hidden="true">🎤</span> <span id="mMicText" aria-live="polite">按這裡說話</span></button>
       </div>
       <button type="button" class="btn btn-primary btn-full edit-done-btn" id="mEditDoneBtn" hidden>完成修改</button>
     </div>
@@ -140,6 +140,7 @@
 <script src="voice-match.js"></script>
 <script src="backend/composite-dishes.js"></script>
 <script src="backend/multi-categories.js"></script>
+<script src="backend/multi-leftover.js"></script>
 <script src="multi/food-picker-ui/food-picker/food-picker.js"></script>
 <script src="multi.js"></script>
 </body>

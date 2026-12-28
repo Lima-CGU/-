@@ -62,6 +62,7 @@ async function run(group){
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const page = await ctx.newPage();
+  page.setDefaultTimeout(8000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('dialog', d => d.accept());
@@ -76,31 +77,26 @@ async function run(group){
   await page.click('#recognizeNextBtn');
   await page.waitForTimeout(500);
 
-  if (group === 'A'){
-    for (let i = 0; i < DISHES.length; i++){
-      await page.locator('#reportPhotoSlot .det-marker').nth(i).click();
-      for (let s = 0; s < 10; s++){
-        await page.waitForTimeout(450);
-        const label = await page.textContent('#reportStepNext');
-        await page.click('#reportStepNext');
-        if (/完成/.test(label)) break;
-      }
-      await page.waitForTimeout(450);
-    }
-    await page.click('#reportDoneBtn');
-    for (let q = 0; q < 3; q++){
-      await page.waitForTimeout(600);
-      await page.click('#reportScenarioNo2');
-    }
-  } else {
-    await page.locator('#reportPhotoSlot .det-marker').first().click();
-    await page.fill('#chatInput', '一般大小');
-    await page.click('#chatSendBtn');
-    await page.waitForTimeout(800);
-    await page.click('#chatDoneBtn');
-    for (let q = 0; q < 3; q++){
-      await page.waitForTimeout(800);
-      await page.click('#chatScenarioNextBtn');
+  // (12/24) state-driven: the scenario questions now come before the dishes / the chat,
+  // so each round does the one thing the screen is asking for
+  const vis = sel => page.locator(sel).first().isVisible();
+  const enabled = async sel => (await vis(sel)) && page.locator(sel).first().isEnabled();
+  let marker = 0, said = false;
+  for (let i = 0; i < 60 && !out.record; i++){
+    await page.waitForTimeout(450);     // past the double-tap guards
+    if (await vis('#reportScenarioNo2')) await page.click('#reportScenarioNo2');
+    else if (group === 'A'){
+      if (await vis('#reportStepNext')) await page.click('#reportStepNext');
+      else if (marker < DISHES.length) await page.locator('#reportPhotoSlot .det-marker').nth(marker++).click();
+      else if (await enabled('#reportDoneBtn')) await page.click('#reportDoneBtn');
+    } else {
+      if (await vis('#chatScenarioNextBtn')) await page.click('#chatScenarioNextBtn');
+      else if (!said){
+        said = true;
+        await page.locator('#reportPhotoSlot .det-marker').first().click();
+        await page.fill('#chatInput', '一般大小');
+        await page.click('#chatSendBtn');
+      } else if (await enabled('#chatDoneBtn')) await page.click('#chatDoneBtn');
     }
   }
   for (let t = 0; t < 40 && !out.record; t++) await page.waitForTimeout(250);
@@ -117,7 +113,8 @@ async function run(group){
 }
 
 (async () => {
-  const result = {};
-  for (const g of ['A', 'B', 'C']) result[g] = await run(g);
+  const groups = ['A', 'B', 'C'];
+  const runs = await Promise.all(groups.map(run));
+  const result = Object.fromEntries(groups.map((g, i) => [g, runs[i]]));
   console.log(JSON.stringify(result, null, 1));
 })().catch(e => { console.error(e.message); process.exit(1); });

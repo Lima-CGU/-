@@ -40,11 +40,16 @@ ${positions.map(p => `第 ${p.no} 個位置：x=${p.x}、y=${p.y}`).join('\n')}
 {"dishes":[{"no":1,"name":"地瓜","category":"food","foodType":"staple","cooking":"蒸","ingredients":[{"name":"地瓜","amount":1,"unit":"條"}]},{"no":2,"name":"絲瓜炒蝦仁","category":"food","foodType":"protein","cooking":"炒","ingredients":[{"name":"絲瓜","amount":80,"unit":"克"},{"name":"蝦仁","amount":40,"unit":"克"}]}]}`;
 }
 
+/** The meal photo as a data URL → an error text, or null (also used by multi-similar.js). */
+function imageError(image){
+  if (typeof image !== 'string' || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(image)) return '照片格式不正確。';
+  return image.length > MAX_IMAGE_CHARS ? '照片太大。' : null;
+}
 function parseRequest(b){
   if (!b || typeof b !== 'object') return { error: '缺少內容。' };
   const image = typeof b.image === 'string' ? b.image : '';
-  if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(image)) return { error: '照片格式不正確。' };
-  if (image.length > MAX_IMAGE_CHARS) return { error: '照片太大。' };
+  const bad = imageError(image);
+  if (bad) return { error: bad };
   const positions = (Array.isArray(b.positions) ? b.positions : []).slice(0, MAX_POSITIONS)
     .map(p => ({ no: Number(p && p.no), x: Math.round(Number(p && p.x)), y: Math.round(Number(p && p.y)) }))
     .filter(p => Number.isInteger(p.no) && p.no > 0 && p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 100);
@@ -95,4 +100,4 @@ async function detect(body, askAI, { model = null } = {}){
   return { httpStatus: 200, dishes: validate(parsed, req), raw, model };
 }
 
-module.exports = { detect, parseRequest, validate, prompt, UNITS, COOKING, MAX_INGREDIENTS };
+module.exports = { detect, parseRequest, imageError, validate, prompt, UNITS, COOKING, MAX_INGREDIENTS };

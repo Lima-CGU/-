@@ -27,6 +27,7 @@ app.use('/api/food-words', express.json({ limit: '4kb' }));
 // 前端傳來的是完整照片的 base64,體積可能較大,把上限調高一點
 // 多模態版 AI 草稿：一張 ≤ 3 MB 的照片（multi-detect MAX_IMAGE_CHARS），在全域上限之前攔住
 app.use('/api/multi/detect', express.json({ limit: '4mb' }));
+app.use('/api/multi/similar', express.json({ limit: '4mb' }));
 app.use(express.json({ limit: '15mb' }));
 
 // 開發方便先全開放,正式上線建議把 origin 換成你的 GitHub Pages 網址
@@ -989,6 +990,23 @@ app.get('/api/foods/browse', multiFoodsLimit, (req, res) => {
 app.post('/api/multi/kcal', multiFoodsLimit, (req, res) => {
   const { httpStatus, ...payload } = multiFoods.kcalFor(req.body);
   res.status(httpStatus).json(payload);
+});
+// 多模態版（12/24）使用者自己輸入、資料庫沒有的食材 → AI 從資料庫候選中選一個最相似的（multi-similar.js）；熱量仍由 /api/multi/kcal 計算
+const multiSimilarLimit = perMinuteLimit(40);     // 【待研究助理確認】每次最多 2 次 AI 呼叫
+const findSimilar = require('./multi-similar').create({
+  search: multiFoods.search,
+  askText: prompt => callOpenAIVision(null, prompt, 300),
+  askPhoto: (image, prompt) => callOpenAIVision(image, prompt, 200)
+});
+app.post('/api/multi/similar', multiSimilarLimit, async (req, res) => {
+  if (!OPENAI_API_KEY) return res.status(500).json({ error: '伺服器還沒設定 OPENAI_API_KEY 環境變數,請先在部署平台設定金鑰。' });
+  try {
+    const { httpStatus, ...payload } = await findSimilar(req.body, foodsGate(req));   // candidates count toward the foods quota
+    res.status(httpStatus).json(payload);
+  } catch (err) {
+    console.error('[multi similar] failed:', err.message);
+    res.json({ status: 'failed', reason: 'ai' });
+  }
 });
 function multiFilters(q){
   return {

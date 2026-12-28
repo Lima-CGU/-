@@ -79,9 +79,9 @@ button{ font: inherit; color: inherit; }
 .total small{ font-size: 12px; }
 .chat-row{ display: flex; align-items: flex-end; gap: 8px; }
 .chat-row textarea{ flex: 1; min-width: 0; resize: none; border: 1.5px solid var(--line); border-radius: 14px; padding: 10px 12px; font: inherit; font-size: 15px; line-height: 1.4; max-height: 110px; }
-.mic-btn{ flex: none; width: 46px; height: 46px; border-radius: 50%; border: 0; background: var(--purple); color: #fff; font-size: 20px; cursor: pointer; }
-.mic-btn.is-on{ background: var(--coral); }
-.send-btn{ flex: none; width: 46px; height: 46px; border-radius: 50%; border: 0; background: var(--purple-soft); color: var(--purple-deep); font-size: 18px; cursor: pointer; }
+.mic-btn{ display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 46px; margin-top: 8px; border-radius: 14px; border: 1.5px solid var(--purple); background: var(--purple-soft); color: var(--purple-deep); font-size: 16px; font-weight: 700; cursor: pointer; }
+.mic-btn.is-on{ background: #c93a24; border-color: #c93a24; color: #fff; }
+.send-btn{ flex: none; min-width: 78px; min-height: 48px; border-radius: 14px; border: 0; background: var(--purple); color: #fff; font-size: 18px; font-weight: 800; white-space: nowrap; cursor: pointer; }
 .mic-btn:disabled, .send-btn:disabled{ opacity: .45; }
 
 /* sheets */
@@ -133,7 +133,7 @@ button{ font: inherit; color: inherit; }
 .sum-table th:first-child, .sum-table td:first-child{ text-align: left; }
 .sum-note{ font-size: 12px; color: var(--ink-soft); }
 
-.toast{ position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); background: rgba(34, 28, 53, .92); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 30; max-width: 86vw; }
+.toast{ position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); background: rgba(34, 28, 53, .92); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 30; width: max-content; max-width: 86vw; }
 
 /* ---------- 12/17: meals, overview, Aids, tag card ---------- */
 .step-tag{ font-size: 13px; font-weight: 700; color: var(--purple-deep); background: var(--purple-soft); border-radius: 999px; padding: 3px 10px; }
@@ -314,7 +314,9 @@ button{ font: inherit; color: inherit; }
 .msg-row .msg{ max-width: 80%; }
 .ai-avatar{ flex: none; width: 30px; height: 30px; border-radius: 50%; background: var(--purple); color: #fff; font-size: 12px; font-weight: 800; display: grid; place-items: center; margin-top: 2px; }
 .edit-done-btn{ margin-top: 8px; background: var(--done-green); padding: 13px 18px; font-size: 17px; }
-.chat-foot + .edit-done-btn{ margin-top: 8px; }
+/* 12/24: far from 送出, with a line in between, so it is not pressed by mistake */
+.chat-foot{ padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.chat-foot + .edit-done-btn{ margin-top: 14px; }
 .dish-row-draft .ings{ margin-top: 2px; }
 .dish-row-draft .fs{ font-size: 11px; }
 .done-check{ width: 76px; height: 76px; border-radius: 50%; background: var(--done-green); color: #fff; font-size: 44px; font-weight: 800; display: grid; place-items: center; }
@@ -348,3 +350,18 @@ button{ font: inherit; color: inherit; }
 /* 12/21 前測：改過又正在選的菜 = 綠色＋紫色外框 */
 .num.st-done-on{ background: var(--done-green); color: #fff; border: 2px solid #fff; box-sizing: border-box; box-shadow: 0 0 0 3px var(--purple); }
 .marker .num.st-done-on{ background: var(--done-green); color: #fff; border-color: #fff; box-shadow: 0 0 0 4px var(--purple), 0 1px 4px rgba(0,0,0,.25); }
+
+/* ---------- 12/24：刪除自己新增的菜、新增後亮起、提醒視窗 ---------- */
+.btn-danger{ background: #c0361f; color: #fff; }
+.dish-del{ flex: none; min-width: 48px; min-height: 44px; margin: -2px -2px -2px 0; border: 1.5px solid #e3b3a8; border-radius: 10px; background: #fff; color: #b4471f; font-size: 14px; font-weight: 700; cursor: pointer; }
+.remove-dish-btn{ margin-top: 8px; }
+.ask-box .sheet h3{ text-align: center; overflow-wrap: anywhere; }
+.ask-box .btn{ min-height: 52px; }
+.dish-row, .tag-extra{ transition: background-color .3s, box-shadow .3s; }
+.dish-row.is-new, .tag-extra.is-new{ background: #fff3c4; color: var(--ink); border-color: #e0a100; box-shadow: 0 0 0 3px rgba(224, 161, 0, .35); }
+.tag-extra{ scroll-margin-top: 8px; }
+@media (max-width: 380px){ .left-btn{ font-size: 13px; } }
+@media (max-width: 340px){ .tc-left{ grid-template-columns: repeat(2, 1fr); } }
+.kcal-ai{ display: block; font-size: 11px; line-height: 1.2; color: #8a5a00; font-weight: 600; }
+.toast{ pointer-events: none; }
+.added-mark{ white-space: nowrap; }

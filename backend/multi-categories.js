@@ -20,7 +20,7 @@
     if (f === 'leftover') return { infoType: '食用情境', biasType: '吃之前vs剩下多少' };
     if (f === 'sweetness') return { infoType: null, biasType: '額外添加' };   // 飲料甜度
     if (f === 'plate') return { infoType: '份量或單位', biasType: '盤子大小' };
-    if (f === 'dish-add') return { infoType: '隱藏食物', biasType: '食材' };
+    if (f === 'dish-add' || f === 'dish-remove') return { infoType: '隱藏食物', biasType: '食材' };
     if (f === 'ingredient-add') return { infoType: c.hidden ? '隱藏食物' : null, biasType: '食材' };
     // (12/21) 替換／拿掉食材：AI 辨識的食材錯了（資訊類型 【待研究助理確認】）
     if (f === 'ingredient-replace' || f === 'ingredient-remove' || f === 'ingredient-rename') return { infoType: null, biasType: '食材' };

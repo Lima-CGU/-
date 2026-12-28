@@ -91,6 +91,7 @@ async function getRecord(db, id){
 
 const numOr = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const CAT = require('./multi-categories');
+const LEFTOVER_CODES = require('./multi-leftover').KEYS;
 const OVERTIME_SEC = 300;                 // #9 逾時: a dish over 5 minutes 【待研究助理確認】
 const AID_LABEL = { 1: '點選', 2: '語音打字輸入', 3: '對話' };
 const MEAL_LABEL = { practice: '練習', A: 'A', B: 'B' };
@@ -163,6 +164,12 @@ function ingMatchCols(d){
     // 12/21 前測：熱量實際用的量（例如 1 杯 → 240克，依單位換算表）
     ingredientKcalAmounts: (() => { const v = ings.map(i => (i.kcalAmount != null && i.kcalUnit ? `${i.kcalAmount}${i.kcalUnit}` : '')); return v.some(Boolean) ? v.join('、') : ''; })() };
 }
+// (12/24) 相似食材（自己輸入、資料庫沒有的食材）：每個食材一段；不適用的那一段空白，整道菜都不適用 → 整格空白
+function similarCols(d){
+  const ings = Array.isArray(d.ingredients) ? d.ingredients.filter(i => i && typeof i === 'object') : [];
+  const col = k => { const v = ings.map(i => (i.similar && i.similar[k] != null ? String(i.similar[k]).replace(/、/g, '，') : '')); return v.some(Boolean) ? v.join('、') : ''; };
+  return { ingredientSimilarIds: col('foodId'), ingredientSimilarNames: col('foodName'), ingredientSimilarStatus: col('status') };
+}
 const DISH_HEAD = [...BASE_HEAD, 'savedAt', 'mealEditSec', 'mealTotalSec', 'aidSwitchCount',
   'dishNo', 'origin', 'onPhoto', 'draftName', 'finalName', 'draftIngredients', 'finalIngredients',
   'draftAmount', 'finalAmount', 'finalAmountNumber', 'finalUnit', 'draftCooking', 'finalCooking',
@@ -173,7 +180,9 @@ const DISH_HEAD = [...BASE_HEAD, 'savedAt', 'mealEditSec', 'mealTotalSec', 'aidS
   // 12/21: 誰新增了這道菜（Aid、打字／點選／語音／對話）、完成修改次數、這一餐按「完成」的時間
   'addedAid', 'addedVia', 'editDoneCount', 'mealDoneAt',
   // (12/21 階段 4) 食物資料庫對應，每個食材一段，用「、」連接（同 ingredients 的順序）
-  'ingredientFoodIds', 'ingredientFoodNames', 'ingredientMatchTypes', 'ingredientMatchVia', 'ingredientKcalSource', 'ingredientKcalAmounts'];
+  'ingredientFoodIds', 'ingredientFoodNames', 'ingredientMatchTypes', 'ingredientMatchVia', 'ingredientKcalSource', 'ingredientKcalAmounts',
+  // 12/24: 畫面上的位置（1 = 最上面）、吃了多少的代碼（none／some／half／lots；文字 12/24 改過，分析請用這一欄）、相似食材（ok／none／failed／pending）
+  'displayPosition', 'leftoverCode', 'ingredientSimilarIds', 'ingredientSimilarNames', 'ingredientSimilarStatus'];
 function toDishCsv(list){
   const rows = [];
   for (const r of list){
@@ -200,7 +209,8 @@ function toDishCsv(list){
         ...aiDraftCols(r), draftIngredientAmounts: d.draft ? ingFull(dr.ingredients) : '',
         leftoverGrams: numOr(d.leftoverGrams) != null ? d.leftoverGrams : '', leftoverApplied: d.leftoverGrams == null ? '' : (d.leftoverApplied ? 1 : 0),
         addedAid: d.addedBy && d.addedBy.aid != null ? d.addedBy.aid : '', addedVia: d.addedBy && d.addedBy.via || '',
-        ...ingMatchCols(d),
+        ...ingMatchCols(d), ...similarCols(d),
+        displayPosition: numOr(d.displayPosition) != null ? d.displayPosition : '', leftoverCode: LEFTOVER_CODES.includes(d.leftover) ? d.leftover : '',
         editDoneCount: numOr(r.editDoneCount) != null ? r.editDoneCount : '', mealDoneAt: t.doneAt || '' });
     }
   }
