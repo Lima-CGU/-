@@ -182,7 +182,9 @@ const DISH_HEAD = [...BASE_HEAD, 'savedAt', 'mealEditSec', 'mealTotalSec', 'aidS
   // (12/21 階段 4) 食物資料庫對應，每個食材一段，用「、」連接（同 ingredients 的順序）
   'ingredientFoodIds', 'ingredientFoodNames', 'ingredientMatchTypes', 'ingredientMatchVia', 'ingredientKcalSource', 'ingredientKcalAmounts',
   // 12/24: 畫面上的位置（1 = 最上面）、吃了多少的代碼（none／some／half／lots；文字 12/24 改過，分析請用這一欄）、相似食材（ok／none／failed／pending）
-  'displayPosition', 'leftoverCode', 'ingredientSimilarIds', 'ingredientSimilarNames', 'ingredientSimilarStatus'];
+  'displayPosition', 'leftoverCode', 'ingredientSimilarIds', 'ingredientSimilarNames', 'ingredientSimilarStatus',
+  // 12/28: 受試者自己的修正次數（不算系統自動改的菜名 systemAuto，也不算 netZero）
+  'userCorrectionCount'];
 function toDishCsv(list){
   const rows = [];
   for (const r of list){
@@ -211,6 +213,7 @@ function toDishCsv(list){
         addedAid: d.addedBy && d.addedBy.aid != null ? d.addedBy.aid : '', addedVia: d.addedBy && d.addedBy.via || '',
         ...ingMatchCols(d), ...similarCols(d),
         displayPosition: numOr(d.displayPosition) != null ? d.displayPosition : '', leftoverCode: LEFTOVER_CODES.includes(d.leftover) ? d.leftover : '',
+        userCorrectionCount: (r.corrections || []).filter(c => c.dishNo === d.no && !c.netZero && !CAT.isSystemAuto(c)).length,
         editDoneCount: numOr(r.editDoneCount) != null ? r.editDoneCount : '', mealDoneAt: t.doneAt || '' });
     }
   }
@@ -223,12 +226,14 @@ const CORR_HEAD = [...BASE_HEAD, 'seq', 'startAt', 'at', 'secFromStart', 'aid', 
   // 12/21: 新增／替換／刪除食材與菜色 — 哪個 Aid、打字還是點選、換掉的與新的食材
   'addedAid', 'addedVia', 'ingredientFrom', 'ingredient',
   // (12/21 階段 4) 點選的搜尋畫面按確認時：matchType db/estimate/free、via search/near/browse/free、query、foodId
-  'matchType', 'matchVia', 'matchQuery', 'foodId', 'renameScope'];
+  'matchType', 'matchVia', 'matchQuery', 'foodId', 'renameScope',
+  // 12/28: 需要複查（看不到還是 AI 漏掉）、系統自動改的菜名、用目前規則重新算的論文 Table 4 資訊類型（infoType 欄位維持紀錄裡存的值）
+  'needsHiddenCheck', 'systemAuto', 'table4InfoType'];
 function toCorrectionsCsv(list){
   const rows = [];
   for (const r of list){
     for (const c of r.corrections || []){
-      const cat = c.infoType !== undefined || c.biasType !== undefined ? c : CAT.categorize(c);
+      const cat = c.infoType !== undefined || c.biasType !== undefined ? c : CAT.categorizeV1(c);   // nothing stored → the rules of that time
       rows.push({ ...base(r), seq: c.seq, startAt: c.startAt || c.at, at: c.at, secFromStart: c.t,
         aid: c.aid, aidName: AID_LABEL[c.aid] || (c.method ? `舊版:${c.method}` : ''), via: c.via || c.method,
         dishNo: c.dishNo, dishDraftName: c.dishDraftName || '', dishName: c.dishName, field: c.field, from: c.from, to: c.to,
@@ -238,7 +243,8 @@ function toCorrectionsCsv(list){
         addedAid: c.addedAid != null ? c.addedAid : '', addedVia: c.addedVia || '', ingredientFrom: c.ingredientFrom || '', ingredient: c.ingredient || '',
         matchType: c.matchType || '', matchVia: c.matchVia || '', matchQuery: c.matchQuery || '', foodId: c.foodId || '',
         // 改整道菜名 dish ／ 單一食材的菜（菜名和食材一起改）dish+ingredient ／ 改食材 ingredient
-        renameScope: c.renameScope || (c.field === 'ingredient-rename' ? 'ingredient' : '') });
+        renameScope: c.renameScope || (c.field === 'ingredient-rename' ? 'ingredient' : ''),
+        needsHiddenCheck: CAT.needsHiddenCheck(c) ? 1 : 0, systemAuto: CAT.isSystemAuto(c) ? 1 : 0, table4InfoType: CAT.table4InfoType(c) || '' });
     }
   }
   return toCsv(CORR_HEAD, rows);

@@ -1,0 +1,168 @@
+/**
+ * 多模態版 12/28 UI tests (Playwright, mocked backend, made-up foods only).
+ * foods / kcal run the real multi-foods.js; the AI's answers are the ops each scenario sets (t.state.ops).
+ *   node tests/multi-1228.js http://localhost:5600
+ */
+const assert = require('assert');
+const { chromium } = require('playwright');
+const multiFoods = require('../backend/multi-foods');
+const records = require('../backend/multi-records');
+
+multiFoods._setFoods([
+  { id: 'f1', name: '甲乙飯', category: '測試類', unit: '碗', kcal: 200, refWeightG: 180 },
+  { id: 'f2', name: '丙子', category: '測試類', unit: '公克(g)', kcal: 150, refWeightG: 100 },
+  { id: 'f3', name: '戊寅', category: '測試類', unit: '個', kcal: 60, refWeightG: 50 },
+  { id: 'f4', name: '庚辰', category: '測試類', unit: '公克(g)', kcal: 100, refWeightG: 100 },
+  { id: 'f5', name: '己卯', category: '測試類', unit: '公克(g)', kcal: 90, refWeightG: 100 },
+  { id: 'f6', name: '癸未', category: '測試類', unit: '份', kcal: 90, refWeightG: null }
+]);
+const BASE = process.argv[2] || 'http://localhost:5600';
+const DRAFT = { 1: ['甲乙飯', [['甲乙飯', 1, '碗']]], 2: ['炒丙子', [['丙子', 80, '克'], ['庚辰', 1, '碗']]], 3: ['戊寅', [['戊寅', 2, '個']]],
+  4: ['己卯庚辰', [['己卯', 1, '條'], ['庚辰', 50, '克']]], 5: ['辛巳', [['辛巳', null, null]]], 6: ['壬午湯', [['壬午', 1, '碗']]] };
+const parse = csv => { const [h, ...rows] = csv.replace(/^\ufeff/, '').trim().split('\r\n').map(l => l.split(',')); return rows.map(r => Object.fromEntries(h.map((k, i) => [k, r[i]]))); };
+const corrRows = r => parse(records.toCorrectionsCsv([r]));
+const dishRows = r => parse(records.toDishCsv([r]));
+
+async function open(browser, { aid, state = {} }){
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const page = await ctx.newPage(); page.setDefaultTimeout(10000);
+  const errors = [], uploads = [], calls = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.route('https://xianghu-backend.onrender.com/**', async route => {
+    const req = route.request(), u = new URL(req.url());
+    const json = body => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) }).catch(() => {});
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' } });
+    const body = req.method() === 'POST' ? JSON.parse(req.postData()) : null;
+    calls.push(u.pathname);
+    const lim = state.limited && state.limited.includes(u.pathname) ? { limited: true } : {};
+    switch (u.pathname){
+      case '/api/multi/detect': return json({ model: 'mock', latencyMs: 1, raw: '{}', dishes: body.positions.map(p => ({ no: p.no, name: DRAFT[p.no][0], category: 'food', foodType: 'other', cooking: null,
+        ingredients: DRAFT[p.no][1].map(([name, amount, unit]) => ({ name, amount, unit })) })) });
+      case '/api/foods/search': return json({ ...multiFoods.search(u.searchParams.get('q') || ''), ...lim });
+      case '/api/foods/match': if (state.matchDelay) await state.matchDelay; return json({ exact: multiFoods.exact(body.names), ...lim });
+      case '/api/foods/categories': return json(multiFoods.categories());
+      case '/api/multi/kcal': { const { httpStatus, ...pl } = multiFoods.kcalFor(body); return json(pl); }
+      case '/api/nutrition': return json(body.name === '壬午' ? { status: 'ok', kcal: 70, matchedName: '假', source: 'tfnd', match: 'exact' } : { status: 'none' });
+      case '/api/multi/similar': return json({ ...(state.similar || { status: 'none' }), ...lim });
+      case '/api/multi/chat': return json({ reply: '好的。', ops: state.ops || [], question: null, suggestions: [], dropped: [] });
+      case '/api/multi/records': uploads.push(body.record); return json({ ok: true });
+      default: return json({ ok: true });
+    }
+  });
+  const t = { page, ctx, errors, calls, state,
+    marker: no => page.locator(`#mOverlay .marker:has(.num:text-is("${no}"))`).click(),
+    aid: n => page.click(`.aid-tab[data-aid="${n}"]`),
+    // 語音打字輸入 (Aid 2) or 對話 (Aid 3, with 「確認更新」)
+    say: async (ops, text = '改這個') => {
+      state.ops = ops; await page.fill('#mChatInput', text); await page.click('#mSendBtn');
+      await page.waitForFunction(() => !document.querySelector('#mChatInput').disabled);
+      const ok = page.locator('.confirm-box [data-ok="1"]:not([disabled])'); if (await ok.count()) await ok.last().click();
+    },
+    pick: async (open, text) => {      // the search screen: the first database item, else the typed name
+      await page.click(open); await page.fill('#pkInput', text);
+      await page.waitForFunction(() => document.querySelector('.pk .pk-row.is-free, .pk .pk-row[data-id]') && !/搜尋中/.test(document.querySelector('#pkBody').textContent));
+      const hit = page.locator('.pk .pk-row[data-id]'); await ((await hit.count()) ? hit.first() : page.locator('.pk .pk-row.is-free')).click();
+      await page.click('#pkBar .pk-btn'); await page.waitForSelector('.pk', { state: 'detached' });
+    },
+    corr: () => page.evaluate(() => window.__multi.meal.corrections),
+    save: async () => {
+      await page.click('#mEditDoneBtn'); await page.waitForSelector('[data-screen="overview"]:not([hidden])');
+      await page.click('#mOverviewNextBtn'); await page.waitForSelector('[data-screen="between"]:not([hidden])');
+      for (let i = 0; i < 60 && !uploads.length; i++) await page.waitForTimeout(50);
+      const r = uploads[uploads.length - 1]; records.validateRecord(r); return r;
+    } };
+  await page.goto(`${BASE}/multi.html?study=multi&pid=DEVTEST`);
+  await page.click('#mStartBtn'); await page.click('#mPhotoNextBtn');
+  await page.waitForSelector('#mOverviewList .saved-dish'); await page.click('#mOverviewNextBtn');
+  await page.click('#mEditBtn'); await page.click(`.aid-big[data-aid="${aid}"]`);
+  return t;
+}
+
+const SCENARIOS = {
+  /* a: an ingredient added in the three ways → the same class; removed: the AI's own / a replaced one / the user's own */
+  async addAndRemove(b){
+    const t = await open(b, { aid: 1 });
+    await t.marker(1); await t.pick('[data-act="add-ing"]', '己卯');
+    await t.aid(2); await t.say([{ op: 'addIngredient', no: 3, name: '庚辰' }]);
+    await t.aid(3); await t.say([{ op: 'addIngredient', no: 5, name: '庚辰' }]);
+    await t.say([{ op: 'removeIngredient', no: 5, name: '庚辰' }]);                        // the user's own
+    await t.say([{ op: 'removeIngredient', no: 4, name: '己卯' }]);                        // the AI's
+    await t.say([{ op: 'replaceIngredient', no: 2, from: '庚辰', name: '己卯' }]);
+    await t.say([{ op: 'removeIngredient', no: 2, name: '己卯' }]);                        // the AI's, replaced before
+    await t.say([{ op: 'addDish', name: '癸未', category: 'food' }]);
+    const r = await t.save(), c = corrRows(r);
+    const row = x => [x.field, x.aid, x.infoType, x.table4InfoType, x.biasType, x.needsHiddenCheck];
+    assert.deepStrictEqual(c.map(row), [
+      ['ingredient-add', '1', '隱藏食物', '隱藏食物', '食材', '1'], ['ingredient-add', '2', '隱藏食物', '隱藏食物', '食材', '1'], ['ingredient-add', '3', '隱藏食物', '隱藏食物', '食材', '1'],
+      ['ingredient-remove', '3', '隱藏食物', '隱藏食物', '食材', '1'], ['ingredient-remove', '3', '菜名', '菜名', '食材', '0'],
+      ['ingredient-replace', '3', '菜名', '菜名', '食材', '0'], ['ingredient-remove', '3', '菜名', '菜名', '食材', '0'], ['dish-add', '3', '隱藏食物', '隱藏食物', '食材', '1']]);
+    assert.deepStrictEqual(r.corrections.filter(x => x.field === 'ingredient-remove').map(x => x.ingredientOrigin), ['user', 'draft', 'draft']);
+    return t;
+  },
+  /* b + c: the dish name follows an ingredient (system) / the user renames a one-ingredient dish (not system) */
+  async names(b){
+    const t = await open(b, { aid: 1 });
+    await t.marker(2); await t.pick('[data-act="rename-ing"]', '戊寅');                    // 炒丙子 → 炒戊寅 (dish-follow)
+    await t.marker(3); await t.pick('[data-act="rename-dish"]', '己卯');                   // the user's own: one row
+    await t.aid(2); await t.say([{ op: 'replaceIngredient', no: 6, from: '壬午', name: '庚辰' }]);   // 壬午湯 → 庚辰湯
+    await t.say([{ op: 'rename', no: 1, name: '癸未' }]);
+    await t.say([{ op: 'rename', no: 5, name: '酉戌' }]); await t.say([{ op: 'replaceIngredient', no: 5, from: '酉戌', name: '庚辰' }]);
+    const r = await t.save();
+    const c = corrRows(r).map(x => [x.dishNo, x.field, x.renameScope, x.systemAuto, x.table4InfoType]);
+    assert.deepStrictEqual(c, [['2', 'ingredient-rename', 'ingredient', '0', '菜名'], ['2', 'name', 'dish-follow', '1', ''], ['3', 'name', 'dish+ingredient', '0', '菜名'],
+      ['6', 'ingredient-replace', '', '0', '菜名'], ['6', 'name', 'dish-follow', '1', ''], ['1', 'name', 'dish+ingredient', '0', '菜名'],
+      ['5', 'name', 'dish+ingredient', '0', '菜名'], ['5', 'ingredient-replace', '', '0', '菜名'], ['5', 'name', 'dish-follow', '1', '']]);
+    assert.deepStrictEqual(r.dishes.slice(0, 6).map(d => d.name), ['癸未', '炒戊寅', '己卯', '己卯庚辰', '庚辰', '庚辰湯']);
+    assert.deepStrictEqual(dishRows(r).map(x => [x.correctionCount, x.userCorrectionCount]), [['1', '1'], ['2', '1'], ['1', '1'], ['0', '0'], ['3', '2'], ['2', '1']]);
+    return t;
+  },
+  /* the one-ingredient dish whose name does not hold the ingredient's name: 'dish+ingredient' made by the system */
+  async followWhole(b){
+    const t = await open(b, { aid: 1 });
+    await t.marker(4);
+    await t.aid(2); await t.say([{ op: 'removeIngredient', no: 4, name: '己卯' }]); await t.say([{ op: 'rename', no: 4, name: '亥' }]); await t.page.evaluate(() => { window.__multi.dishes[3].name = '別的名字'; });
+    await t.say([{ op: 'replaceIngredient', no: 4, from: '亥', name: '丙子' }]);
+    const c = (await t.corr()).slice(-1)[0];
+    assert.strictEqual(c.renameScope, 'dish+ingredient'); assert.strictEqual(c.systemAuto, true);
+    return t;
+  },
+  /* the back office: Table 4 class, 系統自動, 需要複查 (new and old records) */
+  async admin(b){
+    const ctx = await b.newContext({ viewport: { width: 1280, height: 900 } });
+    const page = await ctx.newPage(); page.setDefaultTimeout(10000);
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+    const recs = [{ id: 'mm-new00001', pid: 'P1', study: 'multi', mealKind: 'A', times: {}, dishes: [], corrections: [
+      { seq: 1, field: 'ingredient-add', from: '', to: '甲', infoType: null, biasType: '食材' }, { seq: 2, field: 'name', from: '甲', to: '乙', dishNameFrom: '甲', infoType: '菜名', biasType: '食材' }] },
+      { id: 'mm-old00002', pid: 'P0', times: {} }];
+    await page.route('https://xianghu-backend.onrender.com/**', route => {
+      const u = new URL(route.request().url()), id = u.pathname.match(/multi\/records\/(.+)$/);
+      return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' },
+        body: JSON.stringify(id ? { record: recs.find(r => r.id === id[1]) } : /multi\/records$/.test(u.pathname) ? { records: recs.map(records.summarize) } : { ok: true }) });
+    });
+    await page.goto(`${BASE}/admin-multi.html`);
+    await page.fill('#tokenInput', 'fake'); await page.press('#tokenInput', 'Enter'); await page.waitForSelector('.mm-row');
+    await page.locator('.mm-row').nth(0).click(); await page.waitForSelector('#detail .mm-table');
+    const cells = await page.$$eval('#detail .mm-table:first-of-type tbody tr', trs => trs.slice(0, 2).map(tr => [...tr.cells].slice(8).map(td => td.textContent)));
+    assert.deepStrictEqual(cells, [['', '食材', '隱藏食物', '', '需要複查'], ['菜名', '食材', '', '系統自動', '']]);
+    await page.locator('.mm-row').nth(1).click(); await page.waitForFunction(() => /舊版紀錄/.test(document.querySelector('#detail').textContent));
+    assert.ok(!/undefined|NaN/.test(await page.textContent('#detail')));
+    return { errors, ctx };
+  }
+};
+
+(async () => {
+  const browser = await chromium.launch();
+  const jobs = Object.entries(SCENARIOS), failed = [];
+  const next = async () => {
+    for (let j = jobs.shift(); j; j = jobs.shift()){
+      try { const t = await j[1](browser); assert.deepStrictEqual(t.errors, [], 'no console errors'); console.log('ok  ', j[0]); await t.ctx.close(); }
+      catch (e){ failed.push(j[0]); console.error('FAIL', j[0], '\n', e.stack.split('\n').slice(0, 40).join('\n')); }
+    }
+  };
+  await Promise.all([next(), next(), next(), next()]);
+  await browser.close();
+  if (failed.length){ console.error('failed: ' + failed.join(', ')); process.exit(1); }
+  console.log('multi 12/28 OK');
+})();

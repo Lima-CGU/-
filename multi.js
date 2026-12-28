@@ -156,7 +156,7 @@
       const o = typeof i === 'string' ? { name: i } : (i || {});
       const unit = INGREDIENT_UNITS.includes(o.unit) ? o.unit : null;
       const amount = unit && Number(o.amount) > 0 ? Number(o.amount) : null;
-      return { name: String(o.name || ''), amount, unit: amount != null ? unit : null, origin: 'draft', nut: null };
+      return { name: String(o.name || ''), amount, unit: amount != null ? unit : null, origin: 'draft', fromDraft: true, nut: null };
     }).filter(i => i.name);
     const d = {
       no, name: raw.name || '看不出來', category, foodType, x: pos ? pos.x : raw.x, y: pos ? pos.y : raw.y, onPhoto: true, origin: 'draft',
@@ -944,7 +944,7 @@
     const g = d.ingredients[i];
     if (!g) return null;
     d.ingredients.splice(i, 1);
-    const c = addCorrection(d, 'ingredient-remove', ingText(g), '', via, { ingredient: g.name, ...(extra || {}) });
+    const c = addCorrection(d, 'ingredient-remove', ingText(g), '', via, { ingredient: g.name, ingredientOrigin: g.fromDraft ? 'draft' : 'user', ...(extra || {}) });
     logEvent('ingredient_removed', { no: d.no, name: g.name, via });
     if (aid === 1 && tab && tab.startsWith('ing:')) tab = d.ingredients.length ? `ing:${Math.min(i, d.ingredients.length - 1)}` : null;
     meal.lastActionSeq = null;
@@ -1061,7 +1061,8 @@
   const isDrinkFood = f => !!f && /飲料|飲品|茶|咖啡|果汁/.test(`${f.category}${f.subCategory}`);
   /* 換食材／改食材時菜名跟著改（Aid 1／2／3 同一規則，12/21 前測）：
      菜名裡有舊食材名 → 那段換成新名（炒泡麵 → 炒烏龍麵、苦瓜炒鹹蛋 → 苦瓜炒蛋），記一筆菜名修正 renameScope 'dish-follow'；
-     只有一樣食材、菜名裡沒有舊名 → 菜名改成新食材名（同 PR #36，'dish+ingredient'）；其他情況菜名不動。 */
+     只有一樣食材、菜名裡沒有舊名 → 菜名改成新食材名（同 PR #36，'dish+ingredient'）；其他情況菜名不動。
+     這一筆是系統改的，不是使用者改的 → systemAuto（只有這裡會寫；舊紀錄靠 dishNameFrom 認，別的地方不要寫這個欄位）。 */
   function followDishName(d, from, to, via, extra){
     if (!d || !from || !to || from === to) return null;
     const before = d.name;
@@ -1070,7 +1071,7 @@
     else if (d.ingredients.length === 1){ after = to; scope = 'dish+ingredient'; }
     if (!after || after === before) return null;
     d.name = after; d.nameMatch = null;
-    return addCorrection(d, 'name', before, after, via, { ...(extra || {}), renameScope: scope, dishNameFrom: before, dishNameTo: after, ingredientFrom: from, ingredient: to });
+    return addCorrection(d, 'name', before, after, via, { ...(extra || {}), renameScope: scope, dishNameFrom: before, dishNameTo: after, ingredientFrom: from, ingredient: to, systemAuto: true });
   }
   let pickerOpen = false;
   function openPicker(scope, d, i){
@@ -1592,7 +1593,8 @@
             const before = d.ingredients.map(ingText).join('、');
             // 沒說新的量 → 保留舊食材的份量和單位（泡麵 1 份 → 烏龍麵 1 份）
             const said = o.amount != null && INGREDIENT_UNITS.includes(o.unit);
-            const g = { name: o.name, amount: said ? o.amount : old.amount, unit: said ? o.unit : old.unit, origin: 'user', addedBy: { aid: opAid, via }, saidByUser: true, nut: null };
+            const g = { name: o.name, amount: said ? o.amount : old.amount, unit: said ? o.unit : old.unit, origin: 'user', addedBy: { aid: opAid, via }, saidByUser: true, nut: null,
+              fromDraft: !!old.fromDraft };      // AI 草稿的食材換掉後，還是那個位置的食材（不是使用者自己多加的）
             if (g.amount == null) g.unit = null;
             d.ingredients.splice(i, 1, g);
             note(addCorrection(d, 'ingredient-replace', before, d.ingredients.map(ingText).join('、'), via,

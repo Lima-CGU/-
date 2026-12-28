@@ -7,8 +7,10 @@ const rec = more => ({ id: 'mm-test0001', study: 'multi', pid: 'DEVTEST', mealKi
 // the columns before 12/24, in their old order, then the new ones
 const OLD_LAST = ['ingredientFoodIds', 'ingredientFoodNames', 'ingredientMatchTypes', 'ingredientMatchVia', 'ingredientKcalSource', 'ingredientKcalAmounts'];
 const NEW = ['displayPosition', 'leftoverCode', 'ingredientSimilarIds', 'ingredientSimilarNames', 'ingredientSimilarStatus'];
-assert.deepStrictEqual(R.DISH_HEAD.slice(-11), [...OLD_LAST, ...NEW]);
-assert.strictEqual(R.CORR_HEAD[R.CORR_HEAD.length - 1], 'renameScope');
+// 12/28 columns come after these (test-multi-records-1228.js)
+const at = R.DISH_HEAD.indexOf(OLD_LAST[0]);
+assert.deepStrictEqual(R.DISH_HEAD.slice(at, at + 11), [...OLD_LAST, ...NEW]);
+assert.strictEqual(R.CORR_HEAD[R.CORR_HEAD.indexOf('foodId') + 1], 'renameScope');
 
 const now = rec({
   dishes: [{ no: 1, name: '甲乙飯', displayPosition: 1, leftover: 'some', leftoverText: '吃了大部分', ingredients: [{ name: '甲乙飯', matchType: 'db' }] },

@@ -496,11 +496,13 @@ const PER_UNIT = { 鯖魚: 200, 豆干: 150, 甜椒: 30 };   // made-up numbers 
   assert.strictEqual(cab.foodId, 'm2'); assert.strictEqual(cab.matchVia, 'auto');
   // CSVs: new columns at the end
   const rec = require('../backend/multi-records');
-  const dishCsv = rec.toDishCsv(uploads).split('\r\n');
+  // 12/28 columns come last: cut every row at the last 12/24 column, the older checks stay as they were
+  const cutAfter = (csv, head, last) => csv.split('\r\n').map(l => { const n = head.length - 1 - head.indexOf(last); return l ? l.split(',').slice(0, -n).join(',') : l; });
+  const dishCsv = cutAfter(rec.toDishCsv(uploads), rec.DISH_HEAD, 'ingredientSimilarStatus');
   const NEW_1224 = ',displayPosition,leftoverCode,ingredientSimilarIds,ingredientSimilarNames,ingredientSimilarStatus';
   assert.ok(dishCsv[0].endsWith('addedAid,addedVia,editDoneCount,mealDoneAt,ingredientFoodIds,ingredientFoodNames,ingredientMatchTypes,ingredientMatchVia,ingredientKcalSource,ingredientKcalAmounts' + NEW_1224), '12/24 columns after the old ones');
   assert.ok(dishCsv.some(l => /,240克,1,,,,$/.test(l)), '1 杯 → 240克 in the CSV');
-  const corrCsv = rec.toCorrectionsCsv(uploads);
+  const corrCsv = cutAfter(rec.toCorrectionsCsv(uploads), rec.CORR_HEAD, 'renameScope').join('\r\n');
   assert.ok(corrCsv.split('\r\n')[0].endsWith('addedAid,addedVia,ingredientFrom,ingredient,matchType,matchVia,matchQuery,foodId,renameScope'));
   assert.ok(/,菇菇炒甜椒,[^\r\n]*,dish$/m.test(corrCsv) || corrCsv.split('\r\n').some(l => l.includes('菇菇炒甜椒') && l.endsWith(',dish')), 'whole-dish rename = dish');
   assert.ok(corrCsv.split('\r\n').some(l => l.includes('ingredient-rename') && l.endsWith(',ingredient')), 'ingredient rename = ingredient');

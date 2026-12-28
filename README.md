@@ -704,6 +704,13 @@ python3 -m http.server 8000
 - **相似食材**（`backend/multi-similar.js`，`POST /api/multi/similar`）：使用者自己輸入（`matchType: 'free'`）或說出、但找不到資料的食材，AI 先提搜尋詞，再從資料庫候選中選一個最相似的（只能選候選的 id，也可以說沒有）；熱量由 `/api/multi/kcal` 用資料庫數字算。畫面只顯示熱量和「AI 估算」。伺服器逾時 20 秒、同樣輸入有快取、每個 IP 每分鐘 40 次、全站同時最多 8 個、候選計入 foods 查詢配額。存在食材的 `similar {status, foodId, foodName, reason, latencyMs}`，`kcalSource` 為 `similar-estimate`。`status`：ok／none（沒有合適的，資料庫可能要補）／failed／pending（按「完成」時還沒查完）。混合菜只改整道菜名、AI 草稿原本的食材不查。
 - **CSV (a) 最後新增**：`displayPosition, leftoverCode, ingredientSimilarIds, ingredientSimilarNames, ingredientSimilarStatus`。刪掉的菜不在 CSV (a)，在 CSV (b) 看得到新增和刪除。
 
+### 12/28 論文表格需要的資料（受試者畫面不變）
+
+- **資訊類型（論文 Table 4，`backend/multi-categories.js` `categorize`）**：`ingredient-replace`／`ingredient-rename` → 菜名；`ingredient-remove` 看紀錄裡的 `ingredientOrigin`：`draft`（AI 草稿的食材，換過或改過名的也算）→ 菜名、`user`（使用者自己加的）→ 隱藏食物、沒有（舊紀錄）→ 空白；`ingredient-add` → 隱藏食物（三種方式相同，不看 `hidden`）；`sweetness` → 食用情境；油鹽糖空白。`biasType` 不變。
+- **系統自動改的菜名**：換食材時菜名跟著改的那一列有 `systemAuto: true`（只有 multi.js `followDishName()` 會寫；舊紀錄看 `dishNameFrom` 或 `renameScope: 'dish-follow'`）。
+- **CSV (b) 最後新增**：`needsHiddenCheck`（1 = 新增／刪除的菜、新增的食材、拿掉自己加的食材：系統不判斷是「照片看不到」還是「看得到但 AI 漏掉」，請研究助理複查；`hidden` 意思不變）、`systemAuto`（1／0）、`table4InfoType`（匯出時用目前的規則重新分類，新舊紀錄都有；系統自動的列空白）。`infoType` 仍是紀錄裡存的值，舊紀錄不改寫。
+- **CSV (a) 最後新增**：`userCorrectionCount`（這道菜的修正次數，不算 `systemAuto`、不算 `netZero`；`correctionCount` 算法不變）。
+
 ### 紀錄（Firestore `multi_meals`，每位受試者每餐一筆）
 
 - `pid`、`sessionId`（同一輪 3 餐相同）、`mealKind`（practice／A／B）、`practice`、`draftVersion`、`appVersion`、`aiModel`（後端存檔時寫入 `OPENAI_MODEL`）、`photo`。
